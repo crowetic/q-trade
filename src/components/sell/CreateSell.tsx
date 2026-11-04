@@ -1,3 +1,5 @@
+import { errorMessage } from "../../utils/tradeState";
+import { sellTotal } from "../../utils/amounts";
 import {
   Alert,
   Box,
@@ -101,6 +103,8 @@ export const CustomInput = styled(TextField)({
 });
 
 export const CreateSell = ({ qortAddress, show }) => {
+  const submitting = React.useRef(false);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [openStuckOrders, setOpenStuckOrders] = React.useState(false);
   const [qortAmount, setQortAmount] = React.useState('');
@@ -125,61 +129,23 @@ export const CreateSell = ({ qortAddress, show }) => {
   };
 
   const createSellOrder = async () => {
+    if (submitting.current) return;
+    submitting.current = true; setIsSubmitting(true);
     try {
-      setInfo({
-        type: "info",
-        message: "Attempting to create sell order. Please wait...",
-      });
-      const res = await qortalRequestWithTimeout(
-        {
-          action: "CREATE_TRADE_SELL_ORDER",
-          qortAmount: +qortAmount,
-          foreignBlockchain: selectedCoin,
-          foreignAmount: +qortAmount * +foreignAmount,
-        },
-        900000
-      );
-
-      if (res?.error && res?.failedTradeBot) {
-        await updateTemporaryFailedTradeBots({
-          atAddress: res?.failedTradeBot?.atAddress,
-          status: "FAILED",
-          qortAddress: res?.failedTradeBot?.creatorAddress,
-        });
+      const total = sellTotal(qortAmount, foreignAmount);
+      if (Number(total) <= minimumAmountSellTrades[selectedCoin].value) throw new Error("Sell amount is below the minimum");
+      const res = await qortalRequestWithTimeout({ action: "CREATE_TRADE_SELL_ORDER", qortAmount: Number(qortAmount),
+        foreignBlockchain: selectedCoin, foreignAmount: Number(total) }, 900000);
+      if (res?.failedTradeBot) {
+        await updateTemporaryFailedTradeBots({ atAddress: res.failedTradeBot.atAddress, status: "FAILED", qortAddress: res.failedTradeBot.creatorAddress });
         fetchTemporarySellOrders();
-        setOpenAlert(true);
-        setInfo({
-          type: "error",
-          message: "Unable to create sell order. Please try again.",
-        });
       }
-      if (!res?.error) {
-        setOpenAlert(true);
-        setForeignAmount('');
-        setQortAmount('');
-        setOpen(false);
-
-        setInfo({
-          type: "success",
-          message:
-            "Sell order created. Please wait a couple of minutes for the network to propogate the changes.",
-        });
-      }
+      if (!res || res.error || !res.signature) throw new Error(errorMessage(res));
+      setForeignAmount(""); setQortAmount(""); setOpen(false);
+      setInfo({ type: "success", message: "Sell order submitted. Awaiting confirmation." });
     } catch (error) {
-      if (error?.error && error?.failedTradeBot) {
-        await updateTemporaryFailedTradeBots({
-          atAddress: error?.failedTradeBot?.atAddress,
-          status: "FAILED",
-          qortAddress: error?.failedTradeBot?.creatorAddress,
-        });
-        fetchTemporarySellOrders();
-        setOpenAlert(true);
-        setInfo({
-          type: "error",
-          message: "Unable to create sell order. Please try again.",
-        });
-      }
-    }
+      setInfo({ type: "error", message: errorMessage(error) });
+    } finally { submitting.current = false; setIsSubmitting(false); setOpenAlert(true); }
   };
 
   const handleCloseAlert = (
@@ -280,6 +246,7 @@ export const CreateSell = ({ qortAddress, show }) => {
             <CustomInput
               id="standard-adornment-name"
               type="number"
+              disabled={isSubmitting}
               value={qortAmount}
                onChange={(e) => {
                 const value = e.target.value;
@@ -298,6 +265,7 @@ export const CreateSell = ({ qortAddress, show }) => {
             <CustomInput
               id="standard-adornment-amount"
               type="number"
+              disabled={isSubmitting}
               value={foreignAmount}
               onChange={(e) => {
                 const value = e.target.value;
@@ -330,7 +298,7 @@ export const CreateSell = ({ qortAddress, show }) => {
           </Button>
           <Button
             disabled={
-              !qortAmount ||
+              isSubmitting || !qortAmount ||
               !(
                 +qortAmount * +foreignAmount >
                 minimumAmountSellTrades[selectedCoin]?.value

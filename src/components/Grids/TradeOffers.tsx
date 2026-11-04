@@ -1,3 +1,7 @@
+import { submissionOutcome, errorMessage, nodeIdentity } from "../../utils/tradeState";
+import { newAttemptId } from "../../utils/indexedDB";
+import { toAtomic, totalWithFees } from "../../utils/amounts";
+import { useArrrTradeFee } from "../../hooks/useArrrTradeFee";
 import React, {
   useCallback,
   useContext,
@@ -41,7 +45,7 @@ import {
 } from "@mui/material";
 import gameContext from "../../contexts/gameContext";
 import { subscribeToEvent, unsubscribeFromEvent } from "../../utils/events";
-import { parseWebSocketJson } from "../../utils/websocket";
+import { subscribeJsonSocket, mergeOffers } from "../../utils/websocket";
 import { useModal } from "../common/useModal";
 import FileSaver from "file-saver";
 import { Spacer } from "../common/Spacer";
@@ -111,15 +115,22 @@ export const TradeOffers: React.FC<any> = ({
     isUsingGateway,
     getCoinLabel,
     selectedCoin,
+    userInfo,
+    tradeBotStates,
   } = useContext(gameContext);
-  const controllerRef = useRef(null)
+  const arrrTradeFee = useArrrTradeFee(selectedCoin);
+  const buyInFlight = useRef(false);
+  const submissionScope = useRef({ key: "" });
+  const scopeKey = `${userInfo?.address}:${selectedCoin}`;
+  if (submissionScope.current.key !== scopeKey) submissionScope.current = { key: scopeKey };
+  useEffect(() => { setSelectedOffers([]); setIsShowBuyInProgress(null); gridRef.current?.api?.deselectAll(); }, [selectedCoin, userInfo?.address]);
   const isRemoveOrdersWithoutUnlockingFees = useRef(false);
   const [isRemoveOrders, setIsRemoveOrders] = useState('remove');
   const updateFee = useUpdateFee({setFee, selectedCoin})
   const listOfOngoingTradesAts = useMemo(() => {
     return (
       onGoingTrades
-        ?.filter((item) => item?.status !== "trade-failed")
+        ?.filter((item) => !["trade-failed", "completed", "refunded"].includes(item?.status))
         ?.map((trade) => trade?.qortalAtAddress) || []
     );
   }, [onGoingTrades]);
@@ -152,11 +163,7 @@ export const TradeOffers: React.FC<any> = ({
       (item) => !listOfOngoingTradesAts.includes(item.qortalAtAddress)
     );
   }, [listOfOngoingTradesAts, offers]);
-  const initiatedFetchPresence = useRef(false);
-  const initiatedFetchPresenceSocket = useRef(false);
   const [isShowBuyInProgress, setIsShowBuyInProgress] = useState(null);
-  const socketRef = useRef(null);
-  const socketPresenceRef = useRef(null);
   const [selectedOffer, setSelectedOffer] = useState<any>(null);
   const [selectedOffers, setSelectedOffers] = useState<any>([]);
   const [record, setRecord] = useState(null);
@@ -170,7 +177,7 @@ export const TradeOffers: React.FC<any> = ({
   const [hasTradePresence, setHasTradePresence] = useState(false)
   const [isLoadingTrades, setIsLoadingTrades] = useState(true)
   const BuyButton = () => {
-    return <BuyOrderBtn disabled={selectedOffers?.length === 0} sx={{
+    return <BuyOrderBtn disabled={selectedOffers?.length === 0 || isShowBuyInProgress?.status === "buying"} sx={{
       transition: '0.3s background-color',
       '&:hover': {
         backgroundColor: '#1b5e20',
@@ -183,14 +190,7 @@ export const TradeOffers: React.FC<any> = ({
   const signedUnlockingFeesRef = useRef(signedUnlockingFees);
   const feeRef = useRef(fee);
 
-  const knownFees = useMemo(() => {
 
-
-    const lengthOfOffers = selectedOffers.length
-    const totalKnownFees = lengthOfOffers * fee
-    const feeInLtc = totalKnownFees / 1e8;
-    return +feeInLtc.toFixed(8);
-  }, [selectedOffers, fee]);
 
 
   const defaultColDef = {
@@ -237,19 +237,6 @@ export const TradeOffers: React.FC<any> = ({
     }
   };
 
-  const restartTradeOffers = () => {
-    if (socketRef.current) {
-      socketRef.current.close(1000, "forced"); // Close with a custom reason
-      socketRef.current = null;
-    }
-    offeringTrades.current = [];
-    setOffers([]);
-    setSelectedOffer(null);
-    if(gridRef.current){
-   gridRef.current?.api?.refreshCells({ force: true });
-}
-  };
-
   useEffect(()=> {
 selectedCoinRef.current = selectedCoin
 if(gridRef.current){
@@ -257,13 +244,6 @@ if(gridRef.current){
 }
 
   }, [selectedCoin])
-
-  const restartPresence = () => {
-    if (socketPresenceRef.current) {
-      socketPresenceRef.current.close(1000, "forced"); // Close with a custom reason
-      socketPresenceRef.current = null;
-    }
-  };
 
   const rowTooltip = (params) => {
     let selectable = true;
@@ -380,11 +360,6 @@ const columnDefs: ColDef[] = useMemo(() => {
   //   setSelectedOffer(event.data)
 
   // };
-
-  const restartTradePresenceWebSocket = () => {
-    restartPresence();
-    setTimeout(() => initTradePresenceWebSocket(true), 50);
-  };
 
   const getNewBlockedTrades = async () => {
     const unconfirmedTransactionsList = async () => {
@@ -526,181 +501,56 @@ const columnDefs: ColDef[] = useMemo(() => {
     startOfferPresenceMapping();
   },[setStuckTrades]);
 
-  const restartTradeOffersWebSocket = () => {
-    setTimeout(() => initTradeOffersWebSocket(true), 50);
-  };
-
-  const initTradePresenceWebSocket = (restarted = false) => {
-    if (socketPresenceRef.current) return;
-    let socketTimeout: any;
-    let socketLink;
-    if (isUsingGateway) {
-      socketLink = `wss://appnode.qortal.org/websockets/crosschain/tradepresence`;
-    } else {
-      socketLink = `${
-        window.location.protocol === "https:" ? "wss:" : "ws:"
-      }//${baseLocalHost}/websockets/crosschain/tradepresence`;
-    }
-
-    socketPresenceRef.current = new WebSocket(socketLink);
-    socketPresenceRef.current.onopen = () => {
-      setTimeout(pingSocket, 50);
-    };
-    socketPresenceRef.current.onmessage = (e) => {
-      const presenceUpdates = parseWebSocketJson<any[]>(e.data);
-      if (!presenceUpdates) return;
-
-      tradePresenceTxns.current = !initiatedFetchPresenceSocket.current
-        ? presenceUpdates
-        : [...tradePresenceTxns.current, ...presenceUpdates];
-      initiatedFetchPresenceSocket.current = true;
-      processOffersWithPresence();
-      setHasTradePresence(true)
-      restarted = false;
-    };
-    socketPresenceRef.current.onclose = (event) => {
-      clearTimeout(socketTimeout);
-      if (event.reason === "forced") {
-        return;
-      }
-      restartTradePresenceWebSocket();
-    };
-    socketPresenceRef.current.onerror = (e) => {
-      clearTimeout(socketTimeout);
-      restartTradePresenceWebSocket();
-    };
-    const pingSocket = () => {
-      socketPresenceRef.current.send("ping");
-      socketTimeout = setTimeout(pingSocket, 295000);
-    };
-  };
-
-  const fetchOffers = useCallback(async (selectedCoin) => {
-    try {
-       if(selectedCoinRef.current !== selectedCoin) return
-      setIsLoadingTrades(true)
-      if(controllerRef.current){
-       try {
-          controllerRef.current?.abort();
-       } catch (error) {
-        console.error('failed to abort')
-       }
-      }
-       controllerRef.current = new AbortController();
-      const response = await fetch(
-        `/crosschain/tradeoffers?foreignBlockchain=${selectedCoin}&includeHistoric=true`, { signal: controllerRef.current.signal}
-      );
-    
-      const data = await response.json();
-
-      const transformed = data.map(item => ({
-        qortalAtAddress: item.qortalAtAddress,
-        qortalCreator: item.qortalCreator,
-        qortalCreatorTradeAddress: item.qortalCreatorTradeAddress,
-        qortAmount: item.qortAmount,
-        btcAmount: item.expectedBitcoin ?? item.btcAmount, // fallback if already correct
-        foreignAmount: item.expectedForeignAmount ?? item.foreignAmount,
-        tradeTimeout: item.tradeTimeout,
-        mode: item.mode,
-        timestamp: item.timestamp ?? item.creationTimestamp,
-        foreignBlockchain: item.foreignBlockchain,
-        acctName: item.acctName
-      }));
-      if(selectedCoinRef.current !== selectedCoin) return
-      offeringTrades.current = [
-        ...transformed?.filter(
-          (coin) => coin?.foreignBlockchain === selectedCoin && coin?.mode === 'OFFERING'
-        ),
-      ];
-      processOffersWithPresence();
-       setIsLoadingTrades(false)
-    } catch (error) {
-      console.error(error)
-    } 
-  },[]);
-
-  const initTradeOffersWebSocket = async (restarted = false) => {
-    if (socketRef.current) return;
-    if(restarted === false){
-      await fetchOffers(selectedCoin)
-    }
-    let socketTimeout: any;
-
-    let socketLink;
-    if (isUsingGateway) {
-      socketLink = `wss://appnode.qortal.org/websockets/crosschain/tradeoffers?foreignBlockchain=${selectedCoin}&includeHistoric=true`;
-    } else {
-      socketLink = `${
-        window.location.protocol === "https:" ? "wss:" : "ws:"
-      }//${baseLocalHost}/websockets/crosschain/tradeoffers?foreignBlockchain=${selectedCoin}&includeHistoric=true`;
-    }
-    socketRef.current = new WebSocket(socketLink);
-    socketRef.current.onopen = () => {
-      setTimeout(pingSocket, 50);
-    };
-    socketRef.current.onmessage = (e) => {
-      const tradeUpdates = parseWebSocketJson<any[]>(e.data);
-      if (!tradeUpdates) return;
-
-      if(selectedCoinRef.current !== selectedCoin) return
-      offeringTrades.current = [
-        ...offeringTrades.current?.filter(
-          (coin) => coin?.foreignBlockchain === selectedCoin && coin?.mode === 'OFFERING'
-        ),
-        ...tradeUpdates.filter(
-          (coin) => coin?.foreignBlockchain === selectedCoin && coin?.mode === 'OFFERING'
-        ),
-      ];
-      restarted = false;
-      processOffersWithPresence();
-    };
-    socketRef.current.onclose = (event) => {
-      clearTimeout(socketTimeout);
-      if (event.reason === "forced") {
-        return;
-      }
-      restartTradeOffersWebSocket();
-      socketRef.current = null;
-    };
-    socketRef.current.onerror = (e) => {
-      clearTimeout(socketTimeout);
-    };
-    const pingSocket = () => {
-      socketRef.current.send("ping");
-      socketTimeout = setTimeout(pingSocket, 295000);
-    };
-  };
-
-
- 
-
+  const processPresenceRef = useRef(processOffersWithPresence);
+  processPresenceRef.current = processOffersWithPresence;
+  const blockedRef = useRef(getNewBlockedTrades);
+  blockedRef.current = getNewBlockedTrades;
   useEffect(() => {
     if (isUsingGateway === null) return;
-    blockedTradesList.current = JSON.parse(
-      localStorage.getItem("failedTrades") || "[]"
-    );
-    if (!initiatedFetchPresence.current) {
-      initiatedFetchPresence.current = true;
-      initTradePresenceWebSocket();
-    }
-    getNewBlockedTrades();
-    const intervalBlockTrades = setInterval(() => {
-      initiatedFetchPresenceSocket.current = false;
-      restartPresence();
-      initTradePresenceWebSocket();
-      getNewBlockedTrades();
-    }, 150000);
-
-    return () => {
-      clearInterval(intervalBlockTrades);
-    };
+    tradePresenceTxns.current = [];
+    setHasTradePresence(false);
+    const host = isUsingGateway ? "wss://appnode.qortal.org" : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${baseLocalHost}`;
+    const stop = subscribeJsonSocket<any[]>(`${host}/websockets/crosschain/tradepresence`, (updates, initial) => {
+      if (!Array.isArray(updates)) return;
+      const presence = new Map((initial ? [] : tradePresenceTxns.current).map(row => [row.tradeAddress, row]));
+      updates.forEach(row => presence.set(row.tradeAddress, row));
+      tradePresenceTxns.current = [...presence.values()].filter(row => row.timestamp > Date.now());
+      setHasTradePresence(true); processPresenceRef.current();
+    });
+    try { blockedTradesList.current = JSON.parse(localStorage.getItem("failedTrades") || "[]"); } catch { blockedTradesList.current = []; }
+    blockedRef.current().catch(() => {});
+    const timer = setInterval(() => { processPresenceRef.current(); blockedRef.current().catch(() => {}); }, 150000);
+    return () => { clearInterval(timer); stop(); };
   }, [isUsingGateway]);
+
+  useEffect(() => {
+    if (isUsingGateway === null || !selectedCoin) return;
+    let stopped = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    offeringTrades.current = []; setOffers([]); setSelectedOffers([]); setIsLoadingTrades(true);
+    const normalize = row => ({ ...row, foreignAmount: row.expectedForeignAmount ?? row.foreignAmount,
+      timestamp: row.timestamp ?? row.creationTimestamp });
+    const receive = (updates, initial) => {
+      if (stopped || !Array.isArray(updates)) return;
+      offeringTrades.current = mergeOffers(offeringTrades.current, updates.map(normalize), selectedCoin, initial);
+      processPresenceRef.current(); setIsLoadingTrades(false);
+    };
+    fetch(`/crosschain/tradeoffers?foreignBlockchain=${selectedCoin}&includeHistoric=true`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error("Unable to load offers"); return response.json(); })
+      .then(rows => { if (!controller.signal.aborted) receive(rows, true); })
+      .catch(() => { if (!stopped) setIsLoadingTrades(false); }).finally(() => clearTimeout(timer));
+    const host = isUsingGateway ? "wss://appnode.qortal.org" : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${baseLocalHost}`;
+    const stop = subscribeJsonSocket<any[]>(`${host}/websockets/crosschain/tradeoffers?foreignBlockchain=${selectedCoin}&includeHistoric=true`, (updates, initial) => {
+      controller.abort(); receive(updates, initial);
+    });
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); stop(); };
+  }, [isUsingGateway, selectedCoin]);
 
   const getSignedUnlockingFees = useCallback(async () => {
     try {
-      const response = await fetch(
-        `/crosschain/signedfees`
-      );
+      const response = await fetch(`/crosschain/signedfees`);
+      if (!response.ok) throw new Error("Unable to load signed fees");
       const data = await response.json();
       if (data && Array.isArray(data)) {
         setSignedUnlockingFees(data);
@@ -723,51 +573,37 @@ const columnDefs: ColDef[] = useMemo(() => {
     };
   }, [getSignedUnlockingFees]);
 
-  useEffect(() => {
-    if (isUsingGateway === null) return;
-    if (selectedCoin === null) return;
-    restartTradeOffers();
-    setTimeout(() => {
-      initTradeOffersWebSocket();
-    }, 500);
-    return () => {
-      if (socketRef.current) {
-        socketRef.current.close(1000, "forced");
-      }
-    };
-  }, [isUsingGateway, selectedCoin]);
-
-  const selectedTotalLTC = useMemo(() => {
-    const total = selectedOffers.reduce((acc: number, curr: any) => {
-      return acc + (+curr.foreignAmount || 0); // Ensure qortAmount is defined
-    }, 0);
-    if (selectedCoin === "PIRATECHAIN") return total;
-    const totalWithKnownFees = +total + +knownFees;
-    return totalWithKnownFees;
-  }, [selectedOffers, knownFees, selectedCoin]);
+  const selectedTotalText = useMemo(() => {
+    try {
+      if (selectedCoin === "PIRATECHAIN" && arrrTradeFee === null) return null;
+      return totalWithFees(selectedOffers.map(offer => offer.foreignAmount), selectedCoin === "PIRATECHAIN" ? arrrTradeFee : Math.round(fee || 0));
+    } catch { return null; }
+  }, [selectedOffers, selectedCoin, arrrTradeFee, fee]);
+  const selectedTotalLTC = selectedTotalText === null ? 0 : Number(selectedTotalText);
 
   const buyOrder = async () => {
+    if (buyInFlight.current) { setIsShowBuyInProgress({ status: "error", message: "Another order request is still processing. Check pending orders before retrying." }); return; }
+    buyInFlight.current = true;
+    const scope = submissionScope.current;
+    const account = userInfo?.address;
+    const attemptId = newAttemptId();
+    let record = null;
+    let failed = false;
     try {
-
-      if (+foreignCoinBalance < +selectedTotalLTC.toFixed(8)) {
-        setOpen(true);
-        setInfo({
-          type: "error",
-          message: `You don't have enough ${getCoinLabel()} or your balance was not retrieved`,
-        });
-        return;
-      }
-
+      if (!account) throw new Error("Select an account before buying");
+      if (selectedTotalText === null) throw new Error("Trade fee estimate is unavailable. For ARRR, use the matching updated Core build and try again.");
+      if (foreignCoinBalance === null || toAtomic(String(foreignCoinBalance)) < toAtomic(selectedTotalText))
+        throw new Error(`Insufficient ${getCoinLabel()} balance including trade fees`);
       if (selectedOffers?.length < 1) return;
       let offersWithKnownFees = [];
       const offersWithUnknownFees = [];
       if (selectedCoin !== "PIRATECHAIN") {
         selectedOffers.forEach((offer) => {
-          const feeEntry = signedUnlockingFees.find(
+          const feeEntry = (signedUnlockingFees || []).find(
             (item) => item?.atAddress === offer.qortalAtAddress
           );
 
-          if (feeEntry && typeof feeEntry.fee === "number") {
+          if (feeEntry && Number.isSafeInteger(feeEntry.fee) && feeEntry.fee >= 0) {
             offersWithKnownFees.push({ ...offer, fee: feeEntry.fee });
           } else {
             offersWithUnknownFees.push(offer);
@@ -789,100 +625,56 @@ const columnDefs: ColDef[] = useMemo(() => {
         offersWithKnownFees = selectedOffers;
       }
 
-      const highestFee = offersWithKnownFees.length
-  ? Math.max(
-      ...offersWithKnownFees
-        .filter(o => typeof o.fee === 'number')
-        .map(o => o.fee as number)
-    )
-  : 0;
-    if(highestFee < fee && selectedCoin !== "PIRATECHAIN"){
-
+      const known = offersWithKnownFees.map(offer => offer.fee).filter(value => Number.isSafeInteger(value) && value >= 0);
+      const highestFee = known.length ? Math.max(...known) : 0;
+      if (highestFee > 0 && highestFee < fee && selectedCoin !== "PIRATECHAIN") {
       await showAskToUpdateFee({
         message: highestFee
       })
     }
 
 
-      setIsShowBuyInProgress({ status: "buying" });
 
-      // setOpen(true)
-      // setInfo({
-      //   type: 'info',
-      //   message: "Attempting to submit buy order. Please wait..."
-      // })
-      const listOfATs = offersWithKnownFees;
-      if(listOfATs?.length === 0){
-        throw new Error('No buy orders selected')
-      }
-      const response = await qortalRequestWithTimeout(
-        {
-          action: "CREATE_TRADE_BUY_ORDER",
-          crosschainAtInfo: listOfATs,
-          foreignBlockchain: selectedCoin,
-          processType: isUsingGateway ? "gateway" : "local",
-        },
-        900000
-      );
-      if (response?.error) {
-        setIsShowBuyInProgress({
-          status: "error",
-          message: response?.error || "Failed to submit trade order.",
-        });
-        //   setOpen(true)
-        // setInfo({
-        //   type: 'error',
-        //   message: response?.error || "Failed to submit trade order."
-        // })
+      if (submissionScope.current !== scope) return;
+      if (!offersWithKnownFees.length) throw new Error("No buy orders selected");
+      setIsShowBuyInProgress({ status: "buying" });
+      record = { attemptId, qortalAtAddresses: offersWithKnownFees.map(offer => offer.qortalAtAddress), qortAddress: account,
+        node: window.location.origin, foreignBlockchain: selectedCoin, knownTradeAddressesByAt: Object.fromEntries(offersWithKnownFees.map(offer => [offer.qortalAtAddress, tradeBotStates.filter(bot => bot.atAddress === offer.qortalAtAddress).map(bot => bot.tradeNativeAddress)])), status: "submission-unknown" };
+      // Keep a recoverable intent even if the page closes or the bridge response is lost.
+      await updateTransactionInDB(record);
+      const response = await qortalRequestWithTimeout({ action: "CREATE_TRADE_BUY_ORDER", crosschainAtInfo: offersWithKnownFees,
+        foreignBlockchain: selectedCoin, processType: isUsingGateway ? "gateway" : "local" }, 900000);
+      const outcome = submissionOutcome(response);
+      failed = outcome.failed;
+      const actualAccount = typeof response.extra.senderAddress === "string" && response.extra.senderAddress ? response.extra.senderAddress : account;
+      if (actualAccount !== account) await updateTransactionInDB({ ...record, status: "other-account", message: "Host submitted using another account. See that account's pending orders." });
+      const transactionData = { ...record, qortAddress: actualAccount, status: outcome.status, message: outcome.message,
+        submittedNode: nodeIdentity(response.extra.node), encryptedMessageToBase58: response.encryptedMessageToBase58,
+        chatSignature: response.chatSignature, sender: response.extra.senderAddress,
+        senderPublicKey: response.extra.senderPublicKey, reference: response.callResponse?.reference };
+      await updateTransactionInDB(transactionData);
+      record = transactionData;
+      if (failed) throw new Error(outcome.message);
+      if (submissionScope.current !== scope) return;
+      if (actualAccount !== account) {
+        setIsShowBuyInProgress({ status: "error", message: "Host submitted using another account. Check that account's pending orders before retrying." });
         return;
       }
-      if (response?.extra?.atAddresses) {
-        setIsShowBuyInProgress({ status: "success" });
-        setSelectedOffers([]);
-        const transactionData = {
-          qortalAtAddresses: response?.extra?.atAddresses,
-          qortAddress: response?.extra?.senderAddress,
-          node: response?.extra?.node,
-          status: response?.extra?.status
-            ? response?.extra?.status
-            : response.callResponse === true
-            ? "trade-ongoing"
-            : "trade-failed",
-          encryptedMessageToBase58: response?.encryptedMessageToBase58,
-          chatSignature: response?.chatSignature,
-          sender: response?.extra?.senderAddress,
-          senderPublicKey: response?.extra?.senderPublicKey,
-          reference: response?.callResponse?.reference,
-        };
-
-        // Update transactions in IndexedDB
-        const result = await updateTransactionInDB(transactionData);
-        setOpen(true);
-        setInfo({
-          type: "success",
-          message: "Submitted Order",
-        });
-        fetchOngoingTransactions();
-        if (isUsingGateway) {
-          setRecord(transactionData);
-          await showInfo({
-            message: `Keep a record of your order in case your trade gets stuck`,
-          });
-        }
-      }
+      setIsShowBuyInProgress({ status: "success" });
+      setSelectedOffers([]);
+      gridRef.current?.api?.deselectAll();
+      setOpen(true); setInfo({ type: "success", message: "Order submitted; awaiting settlement" });
+      fetchOngoingTransactions();
+      if (isUsingGateway) { setRecord(transactionData); await showInfo({ message: "Keep a record of your order in case your trade gets stuck" }); }
     } catch (error) {
-      setIsShowBuyInProgress({
-        status: "error",
-        message:
-          error?.error || error?.message || "Failed to submit trade order.",
-      });
-      // setOpen(true)
-      // setInfo({
-      //   type: 'error',
-      //   message: error?.error || error?.message || "Failed to submit trade order."
-      // })
-      // console.error(error)
-    }
+      if (record) {
+        try { await updateTransactionInDB({ ...record, status: failed ? "trade-failed" : "submission-unknown", message: errorMessage(error) }); }
+        catch { /* Preserve the already-written intent if a subsequent storage update fails. */ }
+      }
+      if (submissionScope.current === scope) {
+        setIsShowBuyInProgress({ status: "error", message: errorMessage(error) }); fetchOngoingTransactions();
+      }
+    } finally { buyInFlight.current = false; }
   };
 
   const getRowStyle = (
@@ -975,11 +767,12 @@ const columnDefs: ColDef[] = useMemo(() => {
     }
   }, [signedUnlockingFees, fee]);
 
-  if (!signedUnlockingFees || ((fee === undefined || fee === null) && selectedCoin !== "PIRATECHAIN"))
+  if (selectedCoin !== "PIRATECHAIN" && (!signedUnlockingFees || fee === undefined || fee === null))
     return null;
 
   return (
     <MainContainer>
+      {selectedCoin === "PIRATECHAIN" && arrrTradeFee === null && <Typography>ARRR fee estimate unavailable. Connect to the updated Core to buy; retrying automatically.</Typography>}
       <div
         className="ag-theme-alpine-dark"
         style={{ height: 400, width: "100%" }}

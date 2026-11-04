@@ -7,8 +7,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { autoSizeStrategy, baseLocalHost } from "../Grids/TradeOffers";
-import { parseWebSocketJson } from "../../utils/websocket";
+import { autoSizeStrategy } from "../Grids/TradeOffers";
+import { activeBotStatus, errorMessage } from "../../utils/tradeState";
 import {
   Alert,
   Box,
@@ -28,9 +28,7 @@ const defaultColDef = {
 export default function TradeBotList({ qortAddress, failedTradeBots }) {
   const [tradeBotList, setTradeBotList] = useState([]);
   const [selectedTrade, setSelectedTrade] = useState(null);
-  const tradeBotListRef = useRef([]);
-  const offeringTrades = useRef<any[]>([]);
-  const qortAddressRef = useRef(null);
+  const cancelPending = useRef(false);
   const gridRef = useRef<any>(null);
   const {
     updateTemporaryFailedTradeBots,
@@ -38,6 +36,7 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
     deleteTemporarySellOrder,
     getCoinLabel,
     selectedCoin,
+    tradeBotStates,
   } = useContext(gameContext);
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<any>(null);
@@ -87,132 +86,11 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
     ];
   }, [selectedCoin, getCoinLabel]);
   useEffect(() => {
-    if (qortAddress) {
-      qortAddressRef.current = qortAddress;
-    }
-  }, [qortAddress]);
-
-  const restartTradeOffersWebSocket = () => {
-    setTimeout(() => initTradeOffersWebSocket(true), 50);
-  };
-
-  const processTradeBotState = (state) => {
-    if (state.creatorAddress === qortAddressRef.current) {
-      switch (state.tradeState) {
-        case "BOB_WAITING_FOR_AT_CONFIRM":
-          return "PENDING";
-
-        case "BOB_WAITING_FOR_MESSAGE":
-          return "LISTED";
-
-        case "BOB_WAITING_FOR_AT_REDEEM":
-          return "TRADING";
-
-        case "BOB_DONE":
-        case "BOB_REFUNDED":
-        case "ALICE_DONE":
-        case "ALICE_REFUNDED":
-          return null;
-
-        case "ALICE_WAITING_FOR_AT_LOCK":
-          return "BUYING";
-
-        case "ALICE_REFUNDING_A":
-          return "REFUNDING";
-
-        default:
-          return null; // Return null or a default value if no tradeState matches
-      }
-    }
-    return null; // Return null if creatorAddress doesn't match qortAddressRef.current
-  };
-
-  const processTradeBots = (tradeBots) => {
-    let sellTrades = [...tradeBotListRef.current]; // Start with the existing trades
-
-    tradeBots.forEach((trade) => {
-      const status = processTradeBotState(trade);
-
-      if (status) {
-        // Check if the trade is already in the list
-        const existingIndex = sellTrades.findIndex(
-          (existingTrade) => existingTrade.atAddress === trade.atAddress
-        );
-
-        if (existingIndex > -1) {
-          // Replace the existing trade if it exists
-          sellTrades[existingIndex] = { ...trade, status };
-        } else {
-          // Add new trade if it doesn't exist
-          sellTrades.push({ ...trade, status });
-        }
-      }
-    });
-    setTradeBotList(sellTrades);
-    tradeBotListRef.current = sellTrades;
-  };
-  const restartTradeOffers = () => {
-    if (socketRef.current) {
-      socketRef.current.close(1000, "forced"); // Close with a custom reason
-      socketRef.current = null;
-    }
-    offeringTrades.current = [];
-    setTradeBotList([]);
-    tradeBotListRef.current = [];
-  };
-
-  const socketRef = useRef(null);
-
-  const initTradeOffersWebSocket = (restarted = false) => {
-    let tradeOffersSocketCounter = 0;
-    let socketTimeout: any;
-    // let socketLink = `ws://127.0.0.1:12391/websockets/crosschain/tradebot?foreignBlockchain=LITECOIN`;
-    let socketLink = `${
-      window.location.protocol === "https:" ? "wss:" : "ws:"
-    }//${baseLocalHost}/websockets/crosschain/tradebot?foreignBlockchain=${selectedCoin}`;
-    socketRef.current = new WebSocket(socketLink);
-    socketRef.current.onopen = () => {
-      setTimeout(pingSocket, 50);
-      tradeOffersSocketCounter += 1;
-    };
-    socketRef.current.onmessage = (e) => {
-      const tradeBots = parseWebSocketJson<any[]>(e.data);
-      if (!tradeBots) return;
-
-      tradeOffersSocketCounter += 1;
-      restarted = false;
-      processTradeBots(tradeBots);
-    };
-    socketRef.current.onclose = (event) => {
-      clearTimeout(socketTimeout);
-      if (event.reason === "forced") {
-        return;
-      }
-      restartTradeOffersWebSocket();
-    };
-    socketRef.current.onerror = (e) => {
-      clearTimeout(socketTimeout);
-    };
-    const pingSocket = () => {
-      socketRef.current.send("ping");
-      socketTimeout = setTimeout(pingSocket, 295000);
-    };
-  };
-
-  useEffect(() => {
-    if (!qortAddress) return;
-    if (selectedCoin === null) return;
-    restartTradeOffers();
-
-    setTimeout(() => {
-      initTradeOffersWebSocket();
-    }, 500);
-    return () => {
-      if (socketRef.current) {
-        socketRef.current.close(1000, "forced");
-      }
-    };
-  }, [qortAddress, selectedCoin]);
+    const rows = tradeBotStates.filter(row => row.creatorAddress === qortAddress)
+      .map(row => ({ ...row, status: activeBotStatus(row.tradeState, row.foreignRefundConfirmed) })).filter(row => row.status);
+    setTradeBotList(rows);
+    setSelectedTrade(previous => previous && rows.find(row => row.tradeNativeAddress === previous.tradeNativeAddress) || null);
+  }, [tradeBotStates, qortAddress]);
 
   const onSelectionChanged = (event: any) => {
     const selectedRows = event.api.getSelectedRows();
@@ -236,8 +114,10 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
   };
 
   const cancelSell = async () => {
+    if (cancelPending.current) return;
+    cancelPending.current = true;
     try {
-      if (!selectedTrade) return;
+      if (selectedTrade?.status !== "LISTED") return;
       setOpen(true);
 
       setInfo({
@@ -265,28 +145,28 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
             "Sell order canceled. Please wait a couple of minutes for the network to propogate the changes",
         });
       }
-      if (res?.error && res?.failedTradeBot) {
+      if (res?.error || !res?.signature) {
         setOpen(true);
         setInfo({
           type: "error",
-          message: "Unable to cancel sell order. Please try again.",
+          message: errorMessage(res),
         });
       }
     } catch (error) {
-      if (error?.error && error?.failedTradeBot) {
+      {
         setOpen(true);
         setInfo({
           type: "error",
-          message: "Unable to cancel sell order. Please try again.",
+          message: errorMessage(error),
         });
       }
-    }
+    } finally { cancelPending.current = false; }
   };
 
   const CancelButton = () => {
     return (
       <button
-        disabled={!selectedTrade || selectedTrade?.status === "PENDING"}
+        disabled={selectedTrade?.status !== "LISTED" || cancelPending.current}
         onClick={cancelSell}
         style={{
           borderRadius: "8px",
@@ -294,12 +174,12 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
           height: "auto",
           minHeight: "30px",
           background:
-            !selectedTrade || selectedTrade?.status === "PENDING"
+            selectedTrade?.status !== "LISTED"
               ? "gray"
               : "#4D7345",
           color: "white",
           cursor:
-            !selectedTrade || selectedTrade?.status === "PENDING"
+            selectedTrade?.status !== "LISTED"
               ? "default"
               : "pointer",
           border: "1px solid #375232",
@@ -346,7 +226,7 @@ export default function TradeBotList({ qortAddress, failedTradeBots }) {
           // pagination={true}
           // paginationPageSize={10}
           //  domLayout='autoHeight'
-          // getRowId={(params) => params.data.qortalAtAddress} // Ensure rows have unique IDs
+          getRowId={(params) => params.data.tradeNativeAddress}
         />
         {/* {selectedOffer && (
         <Button onClick={buyOrder}>Buy</Button>

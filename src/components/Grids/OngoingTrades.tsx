@@ -14,7 +14,7 @@ export const OngoingTrades = () => {
     const gridRef = useRef<any>(null)
 
     const filteredOngoingTrades = useMemo(()=> {
-        return onGoingTrades?.filter((item)=> item?.tradeInfo?.foreignBlockchain === selectedCoin)
+        return onGoingTrades?.filter((item)=> (item?.tradeInfo?.foreignBlockchain || item.foreignBlockchain || selectedCoin) === selectedCoin)
       }, [onGoingTrades, selectedCoin])
   
     const onGridReady = useCallback((params: any) => {
@@ -32,39 +32,28 @@ export const OngoingTrades = () => {
     const columnDefs: ColDef[] = [
         {
             headerName: "Status", valueGetter: (params) => {
-                if (params.data.tradeInfo.mode !== 'OFFERING') {
-                    if (params.data.tradeInfo.mode === 'TRADING') return 'Trading'
-                    if (params.data.tradeInfo.mode === 'REDEEMED') return 'Completed'
-                    return params.data.tradeInfo.mode.toLowerCase()
-                }
-                if (params.data.status === 'message-sent') return 'Requested'
-                if (params.data.status === 'trade-ongoing') return 'Submitted'
-                if (params.data.status === 'trade-failed') return 'Failed'
-                return params.data.status
+                const status = params.data.status;
+                return ({ "refund-pending": "Awaiting foreign-chain refund", "refunding": "Refund broadcast / confirming",
+                  "refunded": "Foreign-chain refund confirmed", "completed": "QORT received", "recovery-required": "Multiple attempts: check recovery",
+                  "submission-unknown": "Submission status unknown", "trade-failed": "Submission failed", "trade-ongoing": "Submitted",
+                  "message-sent": "Requested", "submitted": "Submitted", "trading": "Trading" })[status] || status;
+
             },
             resizable: true ,
             flex: 1, minWidth: 100
         },
-        { headerName: "Amount (QORT)", valueGetter: (params) => +params.data.tradeInfo.qortAmount, resizable: true, flex: 1, minWidth: 150  },
-        { headerName: `${getCoinLabel()}/QORT`, valueGetter: (params) => +params.data.tradeInfo.expectedForeignAmount / +params.data.tradeInfo.qortAmount , resizable: true , flex: 1, minWidth: 150},
-        { headerName: `Total ${getCoinLabel()} Value`, valueGetter: (params) => +params.data.tradeInfo.expectedForeignAmount, resizable: true , flex: 1, minWidth: 150, 
+        { headerName: "Amount (QORT)", valueGetter: (params) => +params.data.tradeInfo?.qortAmount, resizable: true, flex: 1, minWidth: 150  },
+        { headerName: `${getCoinLabel()}/QORT`, valueGetter: (params) => +params.data.tradeInfo?.expectedForeignAmount / +params.data.tradeInfo?.qortAmount , resizable: true , flex: 1, minWidth: 150},
+        { headerName: `Total ${getCoinLabel()} Value`, valueGetter: (params) => +params.data.tradeInfo?.expectedForeignAmount, resizable: true , flex: 1, minWidth: 150,
     },
         {
             headerName: "Notes",  valueGetter: (params) => {
-                if (params.data.tradeInfo.mode === 'TRADING') {
-                    return 'The order is in the process of exchanging hands. This does not necessary mean it was purchased by your account. Wait until the process is completed.'
-                }
-                if (params.data.tradeInfo.mode === 'REDEEMED') {
-                    return "You have successfully purchased this order. Please wait for the QORT balance to be updated"
-                }
-                if (params.data.status === 'message-sent') {
-                    return 'Buy request was sent, waiting for trade confirmation.'
-                }
-                if (params?.data?.message?.toLowerCase() === 'invalid search criteria') {
-                    return 'Order(s) already taken';
-                  }
-                  
-                if (params.data.message) return params.data.message
+                if (params.data.statusError) return params.data.statusError;
+                if (["refund-pending", "refunding"].includes(params.data.status)) return "The QORT offer state does not confirm that your foreign coins were refunded. Keep this record until the refund is confirmed.";
+                if (params.data.status === "completed") return "QORT received. Your balance may take a moment to update.";
+                if (params.data.status === "refunded") return "Your foreign-chain refund is confirmed.";
+                if (params.data.status === "recovery-required") return "Several buyer attempts share this offer. Keep all recovery records and check their tradebot states.";
+                return params.data.message || "Awaiting tradebot or chain confirmation";
             }, resizable: true, flex: 1, minWidth:300,     autoHeight: true,    cellStyle: { whiteSpace: 'normal', wordBreak: 'break-word', padding: '5px' },
         }
     ];
@@ -76,7 +65,7 @@ export const OngoingTrades = () => {
     //     return null;
     //   };
     const getRowId = useCallback(function (params: any) {
-        return String(params.data?.qortalAtAddress);
+        return String(params.data?.recordId);
     }, []);
 
  

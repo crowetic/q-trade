@@ -7,5 +7,16 @@ export default defineConfig({
     react()
   ],
   
-    base: ""
+    base: "",
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            // Keep shared React/CommonJS helpers together; separating them can create an initialization cycle.
+            if (id.includes("/ag-grid-")) return "trade-grid";
+            if (id.includes("node_modules") || id.includes("commonjsHelpers")) return "vendor";
+          },
+        },
+      },
+    },
 })

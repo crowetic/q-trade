@@ -1,3 +1,4 @@
+import { version as testVersion } from "../../../package.json";
 import {
   useState,
   useEffect,
@@ -408,6 +409,7 @@ export const Header = ({
           >
             <CardContent>
               <HeaderText>Total Balance</HeaderText>
+              <Typography variant="caption">Q-Trade {testVersion}</Typography>
               <Spacer height="10px" />
               <TotalCol>
                 <Box

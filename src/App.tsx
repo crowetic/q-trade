@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { submissionOutcome, nodeIdentity } from "./utils/tradeState";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactGA from "react-ga4";
 import "./App.css";
 import GameContext, {
@@ -66,13 +67,22 @@ export async function sendRequestToExtension(
 function App() {
   const [userInfo, setUserInfo] = useState<any>(null);
   const [qortBalance, setQortBalance] = useState<any>(null);
+  const [qortBalanceOwner, setQortBalanceOwner] = useState("");
+  const visibleQortBalance = qortBalanceOwner === userInfo?.address ? qortBalance : null;
   const [balances, setBalances] = useState<any>({});
+  const balanceAccount = useRef("");
+  const balanceEpoch = useRef(0);
+  if (balanceAccount.current !== (userInfo?.address || "")) balanceEpoch.current++;
+  balanceAccount.current = userInfo?.address || "";
+  const balanceRequests = useRef<Record<string, number>>({});
+  useEffect(() => { setBalances({}); setQortBalance(null); balanceRequests.current = {}; }, [userInfo?.address]);
   const [selectedCoin, setSelectedCoin] = useState("LITECOIN");
  
   const foreignCoinBalance = useMemo(() => {
+    if (balances.__account !== userInfo?.address) return null;
     if (balances[selectedCoin] === 0) return 0;
     return balances[selectedCoin] || null;
-  }, [balances, selectedCoin]);
+  }, [balances, selectedCoin, userInfo?.address]);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [OAuthLoading, setOAuthLoading] = useState<boolean>(false);
   const db = useIndexedDBContext();
@@ -82,13 +92,14 @@ function App() {
   // const [onGoingTrades, setOngoingTrades] = useState([])
   const {
     onGoingTrades,
+    tradeBotStates,
     fetchOngoingTransactions,
     updateTransactionInDB,
     deleteTemporarySellOrder,
     updateTemporaryFailedTradeBots,
     fetchTemporarySellOrders,
     sellOrders,
-  } = useGetOngoingTransactions({ qortAddress: userInfo?.address });
+  } = useGetOngoingTransactions({ qortAddress: userInfo?.address, selectedCoin });
   const [userNameAvatar, setUserNameAvatar] = useState<
     Record<string, UserNameAvatar>
   >({});
@@ -164,22 +175,30 @@ function App() {
   }, [askForAccountInformation]);
 
   const getQortBalance = async () => {
+    const account = balanceAccount.current;
+    const epoch = balanceEpoch.current;
+    const version = balanceRequests.current.QORT = (balanceRequests.current.QORT || 0) + 1;
     const balanceUrl: string = `/addresses/balance/${userInfo?.address}`;
     const balanceResponse = await axios(balanceUrl);
-    setQortBalance(balanceResponse.data?.value);
+    if (account === balanceAccount.current && epoch === balanceEpoch.current && version === balanceRequests.current.QORT) { setQortBalance(Number(balanceResponse.data)); setQortBalanceOwner(account); }
   };
 
   const getLTCBalance = async (coin) => {
+    const account = balanceAccount.current;
+    const epoch = balanceEpoch.current;
+    const version = balanceRequests.current[coin] = (balanceRequests.current[coin] || 0) + 1;
     try {
       const response = await qortalRequest({
         action: "GET_WALLET_BALANCE",
         coin: getCoinLabel(coin),
       });
-      if (!response?.error) {
+      if (response !== null && response !== undefined && !response?.error && Number.isFinite(Number(response))
+        && account === balanceAccount.current && epoch === balanceEpoch.current && version === balanceRequests.current[coin]) {
         setBalances((prev) => {
           return {
             ...prev,
             [coin]: +response,
+            __account: account,
           };
         });
       }
@@ -193,34 +212,37 @@ function App() {
     const intervalGetTradeInfo = setInterval(() => {
       fetchOngoingTransactions();
       getLTCBalance(selectedCoin);
-      getQortBalance();
+      getQortBalance().catch(() => {});
     }, 150000);
     getLTCBalance(selectedCoin);
-    getQortBalance();
+    getQortBalance().catch(() => {});
     return () => {
       clearInterval(intervalGetTradeInfo);
     };
   }, [userInfo?.address, isAuthenticated, selectedCoin]);
 
   const handleMessage = async (event: any) => {
-    if (event.data.type === "LOGOUT") {
+    if (event.source && event.source !== window && event.source !== window.parent) return;
+    if (event.data?.type === "LOGOUT") {
       console.log("Logged out from extension");
       setUserInfo(null);
       setAvatar("");
       setIsAuthenticated(false);
       setQortBalance(null);
       localStorage.setItem("token", "");
-    } else if (event.data.type === "RESPONSE_FOR_TRADES") {
+    } else if (event.data?.type === "RESPONSE_FOR_TRADES") {
       const response = event.data.payload;
-      if (response?.extra?.atAddresses) {
+      if (response?.extra?.atAddresses && response?.extra?.senderAddress) {
         try {
-          const status =
-            response.callResponse === true ? "trade-ongoing" : "trade-failed";
+          const status = submissionOutcome(response).status;
           const token = localStorage.getItem("token");
           // Prepare transaction data
           const transactionData = {
             qortalAtAddresses: response.extra.atAddresses,
-            qortAddress: userInfo.address,
+            qortAddress: response.extra.senderAddress,
+            node: window.location.origin,
+            submittedNode: nodeIdentity(response.extra.node),
+            attemptId: response.chatSignature || response.callResponse?.reference,
             status: status,
             message: response.extra.message,
           };
@@ -273,6 +295,7 @@ function App() {
   );
 
   const gameContextValue: IContextProps = {
+    tradeBotStates,
     userInfo,
     setUserInfo,
     userNameAvatar,
@@ -280,7 +303,7 @@ function App() {
     onGoingTrades,
     fetchOngoingTransactions,
     foreignCoinBalance,
-    qortBalance,
+    qortBalance: visibleQortBalance,
     isAuthenticated,
     setIsAuthenticated,
     OAuthLoading,

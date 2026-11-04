@@ -1,5 +1,5 @@
 import React from "react";
-import { NULL } from "sass";
+import { TradeBotState } from "../utils/tradeState";
 
 
 export interface User {
@@ -14,6 +14,7 @@ export interface UserNameAvatar {
 }
 
 export interface IContextProps {
+  tradeBotStates: TradeBotState[];
   foreignCoinBalance: number | null;
   qortBalance: number | null;
   userInfo: any;
@@ -38,6 +39,7 @@ export interface IContextProps {
 }
 
 const defaultState: IContextProps = {
+  tradeBotStates: [],
   qortBalance: null,
   foreignCoinBalance: null,
   userInfo: null,

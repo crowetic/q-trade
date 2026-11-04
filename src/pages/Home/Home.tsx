@@ -28,7 +28,7 @@ export const HomePage = () => {
 
   const filteredOngoingTrades = useMemo(() => {
     return onGoingTrades?.filter(
-      (item) => item?.tradeInfo?.foreignBlockchain === selectedCoin
+      (item) => (item?.tradeInfo?.foreignBlockchain || item.foreignBlockchain || selectedCoin) === selectedCoin
     );
   }, [onGoingTrades, selectedCoin]);
   const checkIfAuthenticated = async () => {

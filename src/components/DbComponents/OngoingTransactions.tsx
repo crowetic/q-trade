@@ -1,122 +1,78 @@
-// src/hooks/useGetOngoingTransactions.js
-
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useIndexedDBContext } from "../../contexts/indexedDBContext";
+import { readRecoveryRecords, upsertRecovery, saveRecoveryRecords } from "../../utils/indexedDB";
+import { RecoveryRecord, reconcileTrade } from "../../utils/tradeState";
+import { useTradeBotStream } from "../../hooks/useTradeBotStream";
+import { refreshRecoveryRecords } from "../../utils/refreshRecovery";
 
-const fetchTradeInfo = async (qortalAtAddress) => {
-
-  const checkIfOfferingRes = await fetch(`/crosschain/trade/${qortalAtAddress}`)
-  const data = await checkIfOfferingRes.json()
-   return data
-};
-
-export const useGetOngoingTransactions = ({ qortAddress }) => {
-  const db = useIndexedDBContext();
-  const [transactions, setTransactions] = useState([]);
+export const useGetOngoingTransactions = ({ qortAddress, selectedCoin }) => {
+  const db = useIndexedDBContext() as IDBDatabase | null;
+  const [transactions, setTransactions] = useState<RecoveryRecord[]>([]);
+  const transactionsOwner = useRef("");
   const [sellOrders, setSellOrders] = useState([]);
   const [sellOrderAts, setSellOrderAts] = useState([]);
+  const tradeBotStates = useTradeBotStream(qortAddress, selectedCoin);
+  const bots = useRef(tradeBotStates);
+  bots.current = tradeBotStates;
+  const scopeRef = useRef<{ db: IDBDatabase; account: string; coin: string } | null>(null);
+  if (!scopeRef.current || scopeRef.current.db !== db || scopeRef.current.account !== qortAddress || scopeRef.current.coin !== selectedCoin)
+    scopeRef.current = { db, account: qortAddress, coin: selectedCoin };
+  const scope = scopeRef.current;
+  const generation = useRef(0);
+  const pending = useRef<Promise<void> | null>(null);
+  const activeController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    generation.current++;
+    pending.current = null;
+    setTransactions([]);
+    return () => { generation.current++; activeController.current?.abort(); if (scopeRef.current === scope) scopeRef.current = null; };
+  }, [scope]);
 
-  // Fetch transactions updated within the last 22 minutes
-  const fetchOngoingTransactions = useCallback(async () => {
-    if (!db || !qortAddress) return;
+  const fetchOngoingTransactions = useCallback(() => {
+    if (!db || !qortAddress || scopeRef.current !== scope) return Promise.resolve();
+    if (pending.current) return pending.current;
+    const epoch = generation.current;
+    const controller = new AbortController();
+    activeController.current = controller;
+    const task = (async () => {
+      try {
+        const all = await readRecoveryRecords(db, qortAddress);
+        const rows = all.filter(row => !["completed", "refunded", "trade-failed", "other-account"].includes(row.status) || row.updatedAt > Date.now() - 86400000);
+        if (epoch !== generation.current || controller.signal.aborted) return;
+        transactionsOwner.current = qortAddress;
+        setTransactions(rows.sort((a, b) => b.createdAt - a.createdAt));
+        const results = await refreshRecoveryRecords(rows, controller.signal);
+        if (epoch !== generation.current || controller.signal.aborted) return;
+        const reconciled = results.map(row => row.tradeInfo ? reconcileTrade(row, row.tradeInfo, bots.current) : row);
+        const saved = await saveRecoveryRecords(db, reconciled);
+        if (epoch === generation.current) { transactionsOwner.current = qortAddress; setTransactions(saved.sort((a, b) => b.createdAt - a.createdAt)); }
+      } catch (error) { if (!controller.signal.aborted) console.error("Unable to refresh trade status", error); }
+    })();
+    pending.current = task;
+    task.finally(() => { if (pending.current === task) pending.current = null; });
+    return task;
+  }, [db, qortAddress, scope]);
 
-    try {
-      const transactionStore = db.transaction("transactions", "readonly").objectStore("transactions");
-      const index = transactionStore.index("updatedAt");
-      const now = Date.now() - 1440 * 60 * 1000; // 1 day
+  useEffect(() => {
+    setTransactions(rows => rows.map(row => row.tradeInfo ? reconcileTrade(row, row.tradeInfo, tradeBotStates) : row));
+  }, [tradeBotStates]);
 
-      const results: any[] = await new Promise((resolve, reject) => {
-        const data = [];
-        index.openCursor(IDBKeyRange.lowerBound(now)).onsuccess = async (event) => {
-          const cursor = event.target.result;
-          if (cursor) {
-            const transaction = cursor.value;
-            if (transaction.qortAddress === qortAddress) {
-              data.push(transaction);
-            }
-            cursor.continue();
-          } else {
-            const results = [];
-            for (const transaction of data || []) {
-              const tradeData = await fetchTradeInfo(transaction.qortalAtAddress);
-              if(tradeData.qortalPartnerReceivingAddress && tradeData.qortalPartnerReceivingAddress !== qortAddress) continue
-              let newStatus = transaction.status
-              if(tradeData.qortalPartnerReceivingAddress && tradeData.qortalPartnerReceivingAddress === qortAddress){
-                newStatus = tradeData.mode.toLowerCase()
-              }
-              results.push({...transaction, tradeInfo: tradeData, status: newStatus});
-            }
-            resolve(results);
-          }
-        };
-        index.openCursor().onerror = (event) => reject(event.target.error);
-      });
+  const updateTransactionInDB = useCallback(async (payload) => {
+    if (!db || !payload.qortAddress || !payload.qortalAtAddresses?.length) throw new Error("Recovery storage is not ready");
+    const result = await upsertRecovery(db, payload);
+    document.dispatchEvent(new Event("qtrade-recovery-updated"));
+    return result;
+  }, [db]);
 
-      setTransactions(results.sort((a, b) => b.createdAt - a.createdAt)); // Sort by createdAt descending
-    } catch (error) {
-      console.error("Error fetching ongoing transactions:", error);
-    }
-  }, [db, qortAddress]);
-
-  // Upsert transactions into IndexedDB
-  const updateTransactionInDB = useCallback(async ({
-    qortalAtAddresses,
-    qortAddress,
-    node,
-    status,
-    message = '',
-    encryptedMessageToBase58 = undefined,
-    chatSignature = '',
-    sender = '',
-    senderPublicKey = '',
-    reference = ''
-  }: any) => {
-    if (!db || !qortalAtAddresses || !qortAddress) return;
-
-    try {
-      return new Promise((resolve, reject) => {
-        const transactionStore = db.transaction("transactions", "readwrite").objectStore("transactions");
-        const updatedTransactions = [];
-
-        qortalAtAddresses.forEach((qortalAtAddress) => {
-          const request = transactionStore.get(qortalAtAddress);
-
-          request.onsuccess = (event) => {
-            const existingTransaction = event.target.result;
-
-            // Prepare the new or updated transaction object
-            const newTransaction = {
-              qortalAtAddress,
-              qortAddress,
-              node,
-              status,
-              message,
-              encryptedMessageToBase58,
-              chatSignature,
-              sender,
-              senderPublicKey,
-              reference,
-              updatedAt: Date.now(),
-              createdAt: existingTransaction ? existingTransaction.createdAt : Date.now(), // Preserve createdAt if it exists
-            };
-
-            transactionStore.put(newTransaction); // Upsert: create if not exists, update if exists
-            updatedTransactions.push(newTransaction);
-          };
-
-          request.onerror = (event) => {
-            console.error("Error fetching transaction:", event.target.error);
-          };
-        });
-
-        transactionStore.transaction.oncomplete = () => resolve(updatedTransactions);
-        transactionStore.transaction.onerror = (error) => reject(error);
-      });
-    } catch (error) {
-      console.error("Error updating transactions:", error);
-    }
-  }, [db, qortAddress]);
-
+  useEffect(() => {
+    const updated = () => {
+      const active = pending.current;
+      if (active) active.then(() => fetchOngoingTransactions());
+      else fetchOngoingTransactions();
+    };
+    document.addEventListener("qtrade-recovery-updated", updated);
+    return () => document.removeEventListener("qtrade-recovery-updated", updated);
+  }, [fetchOngoingTransactions]);
 
   // Fetch transactions with a specific status and signature
   const fetchTemporarySellOrders = useCallback(async () => {
@@ -130,7 +86,7 @@ export const useGetOngoingTransactions = ({ qortAddress }) => {
         const request = transactionStore.openCursor();
   
         request.onsuccess = (event) => {
-          const cursor = event.target.result;
+          const cursor = request.result;
   
           if (cursor) {
             const transaction = cursor.value;
@@ -165,7 +121,7 @@ export const useGetOngoingTransactions = ({ qortAddress }) => {
           }
         };
   
-        request.onerror = (event) => reject(event.target.error);
+        request.onerror = (event) => reject(request.error);
       });
   
       return result;
@@ -192,7 +148,7 @@ const updateTemporaryFailedTradeBots = useCallback(async ({
       const request = transactionStore.get(atAddress);
 
       request.onsuccess = (event) => {
-        const existingTransaction = event.target.result;
+        const existingTransaction = request.result;
 
         // Prepare the new or updated transaction object
         const newTransaction = {
@@ -208,8 +164,8 @@ const updateTemporaryFailedTradeBots = useCallback(async ({
       };
 
       request.onerror = (event) => {
-        console.error("Error fetching transaction:", event.target.error);
-        reject(event.target.error);
+        console.error("Error fetching transaction:", request.error);
+        reject(request.error);
       };
 
       transactionStore.transaction.oncomplete = () => {
@@ -236,8 +192,8 @@ const deleteTemporarySellOrder = useCallback(async (atAddress) => {
       };
 
       request.onerror = (event) => {
-        console.error("Error deleting transaction:", event.target.error);
-        reject(event.target.error); // Reject with error
+        console.error("Error deleting transaction:", request.error);
+        reject(request.error); // Reject with error
       };
     });
   } catch (error) {
@@ -250,12 +206,13 @@ const deleteTemporarySellOrder = useCallback(async (atAddress) => {
 
 
     fetchOngoingTransactions();
-  }, [fetchOngoingTransactions]);
+  }, [fetchOngoingTransactions, selectedCoin]);
 
   useEffect(()=> {
     fetchTemporarySellOrders()
   }, [fetchTemporarySellOrders])
 
 
-  return { onGoingTrades: transactions, fetchOngoingTransactions, updateTransactionInDB, deleteTemporarySellOrder, updateTemporaryFailedTradeBots, fetchTemporarySellOrders, sellOrders };
+  return {
+    tradeBotStates, onGoingTrades: transactionsOwner.current === qortAddress ? transactions : [], fetchOngoingTransactions, updateTransactionInDB, deleteTemporarySellOrder, updateTemporaryFailedTradeBots, fetchTemporarySellOrders, sellOrders };
 };
