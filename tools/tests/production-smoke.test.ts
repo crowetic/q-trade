@@ -3,13 +3,16 @@ import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { expect, it, vi } from "vitest";
 
-it("boots the built split bundles and shows ARRR despite a failed signed-fees endpoint", async () => {
+it("renders wrapped/plain QORT balances and shows ARRR despite a failed signed-fees endpoint", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const version = JSON.parse(readFileSync(resolve("package.json"), "utf8")).version;
   vi.stubGlobal("indexedDB",new IDBFactory());vi.stubGlobal("IDBKeyRange",IDBKeyRange);
+  let qortResponse: unknown = {value:123.45678901};
+  let completedBalanceRequests = 0;
   vi.stubGlobal("XMLHttpRequest",class extends EventTarget {
-    onloadend=null;onreadystatechange=null;onabort=null;status=200;statusText="OK";readyState=0;responseText="100";response="100";responseURL="http://localhost:3000/";
-    upload=new EventTarget();open(){this.readyState=1;}setRequestHeader(){}getAllResponseHeaders(){return "content-type: application/json\r\n";}send(){setTimeout(()=>{this.readyState=4;this.onloadend?.();this.onreadystatechange?.();},1);}abort(){this.onabort?.();}
+    onloadend=null;onreadystatechange=null;onabort=null;status=200;statusText="OK";readyState=0;responseText="";response="";responseURL="http://localhost:3000/";
+    upload=new EventTarget();open(){this.readyState=1;}setRequestHeader(){}getAllResponseHeaders(){return "content-type: application/json\r\n";}
+    send(){this.responseText=JSON.stringify(qortResponse);this.response=this.responseText;setTimeout(()=>{this.readyState=4;this.onloadend?.();this.onreadystatechange?.();completedBalanceRequests++;},1);}abort(){this.onabort?.();}
   });
   vi.stubGlobal("ResizeObserver", class { observe(){} unobserve(){} disconnect(){} });
   window.matchMedia = () => ({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){},dispatchEvent(){return true;},media:"",onchange:null});
@@ -26,13 +29,29 @@ it("boots the built split bundles and shows ARRR despite a failed signed-fees en
   await import(/* @vite-ignore */ resolve("dist/assets",entry));
   const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,20));}throw new Error(document.body.textContent);};
   await wait(()=>document.body.textContent.includes(version));
+  await wait(()=>document.body.textContent.includes("123.45678901 QORT"));
+  expect(document.body.textContent).not.toContain("NaN QORT");
   const select=document.querySelector('[role="combobox"]');
   expect(select).not.toBeNull();select.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0}));
   await wait(()=>document.querySelectorAll('[role="option"]').length>0);
   const pirate=[...document.querySelectorAll('[role="option"]')].find(row=>row.textContent.includes("ARRR"));
+  qortResponse=0;
   expect(pirate).toBeTruthy();pirate.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  await wait(()=>document.body.textContent.includes("0 QORT"));
   await wait(()=>[...document.querySelectorAll("button")].some(button=>button.textContent === "BUY"));
   expect(document.body.textContent).toContain("ARRR");
   expect(document.body.textContent).toContain("Open Market Sell Orders");
+  // A failed/malformed refresh must preserve a real zero, not invent a balance.
+  const previousRequests=completedBalanceRequests;
+  qortResponse={error:500,value:"999",message:"Unavailable"};
+  select.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0}));
+  await wait(()=>document.querySelectorAll('[role="option"]').length>0);
+  const litecoin=[...document.querySelectorAll('[role="option"]')].find(row=>row.textContent.includes("LTC"));
+  expect(litecoin).toBeTruthy();litecoin.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  await wait(()=>completedBalanceRequests>previousRequests);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  expect(document.body.textContent).toContain("0 QORT");
+  expect(document.body.textContent).not.toContain("NaN QORT");
+  expect(document.body.textContent).not.toContain("999 QORT");
   expect(errors.mock.calls.every(call=>String(call[0]).includes("Unable to load signed fees"))).toBe(true);
 });

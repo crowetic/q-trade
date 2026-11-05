@@ -19,6 +19,7 @@ import {
 import { Notification } from "./components/common/notification/Notification";
 import { LoadingContext } from "./contexts/loadingContext";
 import axios from "axios";
+import { parseQortBalance } from "./utils/qortBalance";
 import { executeEvent } from "./utils/events";
 import { useIndexedDBContext } from "./contexts/indexedDBContext";
 import { useGetOngoingTransactions } from "./components/DbComponents/OngoingTransactions";
@@ -66,7 +67,7 @@ export async function sendRequestToExtension(
 
 function App() {
   const [userInfo, setUserInfo] = useState<any>(null);
-  const [qortBalance, setQortBalance] = useState<any>(null);
+  const [qortBalance, setQortBalance] = useState<number | null>(null);
   const [qortBalanceOwner, setQortBalanceOwner] = useState("");
   const visibleQortBalance = qortBalanceOwner === userInfo?.address ? qortBalance : null;
   const [balances, setBalances] = useState<any>({});
@@ -180,7 +181,11 @@ function App() {
     const version = balanceRequests.current.QORT = (balanceRequests.current.QORT || 0) + 1;
     const balanceUrl: string = `/addresses/balance/${userInfo?.address}`;
     const balanceResponse = await axios(balanceUrl);
-    if (account === balanceAccount.current && epoch === balanceEpoch.current && version === balanceRequests.current.QORT) { setQortBalance(Number(balanceResponse.data)); setQortBalanceOwner(account); }
+    const balance = parseQortBalance(balanceResponse.data);
+    if (balance !== null && account === balanceAccount.current && epoch === balanceEpoch.current && version === balanceRequests.current.QORT) {
+      setQortBalance(balance);
+      setQortBalanceOwner(account);
+    }
   };
 
   const getLTCBalance = async (coin) => {

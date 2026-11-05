@@ -1,7 +1,12 @@
 # Q-Trade test build
 
-The `trade-refund-fixes` branch produces version `0.0.3-test.1` for use with the
+The `trade-refund-fixes` branch produces version `0.0.3-test.2` for use with the
 matching updated Core `pirate-changes` build. It does not publish or deploy itself.
+
+Test.2 fixes the QORT balance display when Core returns a JSON `value` wrapper.
+Both wrapped and plain numeric balances are supported, including zero. Invalid
+responses do not replace the last valid balance or display `NaN`; an unknown
+balance displays a dash. No additional Core or Hub update is needed for this fix.
 
 Recovery records now distinguish accounts, nodes and buyer attempts. Unresolved
 orders remain available beyond 24 hours, including losing bids. The QORT offer's

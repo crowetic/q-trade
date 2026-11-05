@@ -426,7 +426,7 @@ export const Header = ({
                       width: "auto",
                     }}
                   />
-                  <HeaderText>{qortBalance} QORT</HeaderText>
+                  <HeaderText>{qortBalance === null ? "—" : qortBalance} QORT</HeaderText>
                 </Box>
                 <CoinActionsRow>
                   <CoinSendBtn
