@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { ArrrTradeFees, parseArrrTradeFees } from "../utils/tradeFees";
 
 export function useArrrTradeFee(coin: string) {
-  const [fee, setFee] = useState<number | null>(null);
+  const [fee, setFee] = useState<ArrrTradeFees | null>(null);
   useEffect(() => {
     if (coin !== "PIRATECHAIN") return;
     let stopped = false;
@@ -13,16 +14,14 @@ export function useArrrTradeFee(coin: string) {
       try {
         const response = await fetch("/crosschain/arrr/tradefees", { signal: active.signal });
         if (!response.ok) throw new Error("Unable to estimate ARRR trade fees");
-        const data = await response.json();
-        if (![data.fundingFee, data.refundFee].every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error("Invalid ARRR fee estimate");
-        const total = data.fundingFee + data.refundFee;
-        if (!Number.isSafeInteger(total)) throw new Error("Invalid ARRR fee total");
-        if (!stopped) setFee(total);
+        const quote = parseArrrTradeFees(await response.json());
+        if (!quote) throw new Error("Invalid ARRR fee estimate");
+        if (!stopped) setFee(quote);
       } catch { if (!stopped) setFee(null); }
       finally { clearTimeout(timer); if (!stopped) retry = setTimeout(load, 15000); }
     };
     setFee(null); load();
     return () => { stopped = true; clearTimeout(retry); active?.abort(); };
   }, [coin]);
-  return fee;
+  return coin === "PIRATECHAIN" ? fee : null;
 }

@@ -11,6 +11,7 @@ import { Spacer } from "../../components/common/Spacer";
 import { Tab, TabDivider, TabsContainer, TabsRow } from "./Home-Styles";
 import { CreateSell } from "../../components/sell/CreateSell";
 import { History } from "../../components/history/History";
+import { useArrrTradeFee } from "../../hooks/useArrrTradeFee";
 
 export const HomePage = () => {
   const {
@@ -25,6 +26,7 @@ export const HomePage = () => {
   const { setNotification } = useContext(NotificationContext);
   const [mode, setMode] = useState("buy");
   const [fee, setFee] = useState("");
+  const arrrTradeFee = useArrrTradeFee(selectedCoin);
 
   const filteredOngoingTrades = useMemo(() => {
     return onGoingTrades?.filter(
@@ -55,6 +57,7 @@ export const HomePage = () => {
         qortAddress={userInfo?.address}
         fee={fee}
         setFee={setFee}
+        arrrTradeFee={arrrTradeFee}
       />
 
       <AppContainer>
@@ -113,11 +116,11 @@ export const HomePage = () => {
             </TextTableTitle>
           </Box>
           <Spacer height="10px" />
-          <TradeOffers setFee={setFee} fee={fee}
+          <TradeOffers setFee={setFee} fee={fee} arrrTradeFee={arrrTradeFee}
          foreignCoinBalance={foreignCoinBalance} />
         </div>
 
-        <CreateSell show={mode === "sell"} qortAddress={userInfo?.address} />
+        <CreateSell show={mode === "sell"} qortAddress={userInfo?.address} arrrTradeFee={arrrTradeFee} foreignUnlockingFee={fee} />
         <History show={mode === "history"} qortAddress={userInfo?.address} userPublicKey={userInfo?.publicKey} />
       </AppContainer>
     </>

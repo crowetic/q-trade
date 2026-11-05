@@ -1,7 +1,21 @@
 # Q-Trade test build
 
-The `trade-refund-fixes` branch produces version `0.0.3-test.3` for use with the
+The `trade-refund-fixes` branch produces version `0.0.3-test.4` for use with the
 matching updated Core `pirate-changes` build. It does not publish or deploy itself.
+
+Test.4 shows foreign-chain fees in the selected coin's units, including Core's
+ARRR funding fee and redeem/refund reserve. Both ARRR amounts are included once
+in the buy total. Other coins show the unlocking reserve and funding fee rate;
+their actual funding transaction fee depends on transaction size and is separate.
+Published unlocking fees are visible in the offer grid for every coin, including
+ARRR, and a missing fee quote is shown as unavailable rather than zero.
+
+Fee announcements can be reviewed for every coin before requesting wallet
+approval. The review lists each offer and amount, with explicit atomic units if
+the coin cannot be resolved. Signing announces the fee to buyers and does not
+itself pay a transaction fee. The wallet rechecks the current list before signing.
+Sell creation separately explains the QORT execution reserve and wallet approval.
+No additional Core or Hub rebuild is required for these display changes.
 
 Test.3 embeds coin icons in the app bundle. DGB was the only coin icon above the
 default asset size threshold and needed a separate QDN request on first use.

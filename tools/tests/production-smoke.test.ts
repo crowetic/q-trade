@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { expect, it, vi } from "vitest";
 
-it("shows coin icons on first open, renders QORT balances and tolerates unavailable signed fees", async () => {
+it("shows coin icons, balances and fee details without signing or requiring ARRR signed fees", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const version = JSON.parse(readFileSync(resolve("package.json"), "utf8")).version;
   vi.stubGlobal("indexedDB",new IDBFactory());vi.stubGlobal("IDBKeyRange",IDBKeyRange);
@@ -16,13 +16,14 @@ it("shows coin icons on first open, renders QORT balances and tolerates unavaila
   });
   vi.stubGlobal("ResizeObserver", class { observe(){} unobserve(){} disconnect(){} });
   window.matchMedia = () => ({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){},dispatchEvent(){return true;},media:"",onchange:null});
-  const request=async payload => payload.action === "GET_USER_ACCOUNT" ? {address:"Q-test-account",publicKey:"public"}
+  let signingRequests=0;
+  const request=async payload => payload.action === "SIGN_FOREIGN_FEES" ? (++signingRequests, true) : payload.action === "GET_USER_ACCOUNT" ? {address:"Q-test-account",publicKey:"public"}
     : payload.action === "GET_ACCOUNT_NAMES" ? [] : payload.action === "IS_USING_PUBLIC_NODE" ? false
     : payload.action === "GET_WALLET_BALANCE" ? "5.00000000" : 10000;
   vi.stubGlobal("qortalRequest",request); vi.stubGlobal("qortalRequestWithTimeout",request);
   const offer=coin=>({qortalAtAddress:"AT-test",qortalCreator:"Q-test-seller",qortalCreatorTradeAddress:"trade-address",qortAmount:10,expectedForeignAmount:1,foreignAmount:1,foreignBlockchain:coin,mode:"OFFERING",timestamp:Date.now()});
   vi.stubGlobal("WebSocket",class {static OPEN=1;readyState=1;onopen;onmessage;onclose;constructor(url){setTimeout(()=>{this.onopen?.({});this.onmessage?.({data:JSON.stringify(url.includes("tradepresence")?[{tradeAddress:"trade-address",timestamp:Date.now()+600000}]:url.includes("tradeoffers")?[offer(new URL(url).searchParams.get("foreignBlockchain"))]:[])});},1);}send(){}close(){this.onclose?.({reason:"forced"});}});
-  vi.stubGlobal("fetch",async (url)=>({ok:!String(url).includes("signedfees"),status:String(url).includes("signedfees")?503:200,json:async()=>String(url).includes("tradefees")?{fundingFee:10000,refundFee:10000}:String(url).includes("tradeoffers")?[offer("LITECOIN")]:String(url).includes("/addresses/balance")?100:String(url).includes("/names/primary")?{}:[]}));
+  vi.stubGlobal("fetch",async (url)=>({ok:!String(url).includes("/signedfees"),status:String(url).includes("/signedfees")?503:200,json:async()=>String(url).includes("/unsignedfees/")?[{atAddress:"AT-test",fee:10000,timestamp:1}]:String(url).includes("/crosschain/trade/")?{foreignBlockchain:"PIRATECHAIN"}:String(url).includes("tradefees")?{fundingFee:10000,refundFee:10000}:String(url).includes("tradeoffers")?[offer("LITECOIN")]:String(url).includes("/addresses/balance")?100:String(url).includes("/names/primary")?{}:[]}));
   document.body.innerHTML='<div id="root"></div>';
   const html=readFileSync(resolve("dist/index.html"),"utf8");
   const entry=html.match(/src="\.\/assets\/([^"]+\.js)"/)[1];
@@ -44,6 +45,7 @@ it("shows coin icons on first open, renders QORT balances and tolerates unavaila
   expect(Buffer.from(dgbSource.split(",")[1],"base64")).toEqual(readFileSync(resolve("src/assets/img/dgb.png")));
   dgb.dispatchEvent(new MouseEvent("click",{bubbles:true}));
   await wait(()=>select.textContent.includes("DGB"));
+  await wait(()=>document.body.textContent.includes("Unlocking fee: 0.00010000 DGB"));
   expect(select.querySelector("img").getAttribute("src")).toBe(dgbSource);
   select.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0}));
   await wait(()=>document.querySelectorAll('[role="option"]').length>0);
@@ -54,6 +56,26 @@ it("shows coin icons on first open, renders QORT balances and tolerates unavaila
   await wait(()=>[...document.querySelectorAll("button")].some(button=>button.textContent === "BUY"));
   expect(document.body.textContent).toContain("ARRR");
   expect(document.body.textContent).toContain("Open Market Sell Orders");
+  await wait(()=>document.body.textContent.includes("Estimated buyer fees per offer: 0.00020000 ARRR"));
+  expect(document.body.textContent).toContain("Redeem/refund reserve: 0.00010000 ARRR");
+  const review=[...document.querySelectorAll("button")].find(button=>button.textContent.includes("Review fee announcements"));
+  expect(review).toBeTruthy();review.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  await wait(()=>document.body.textContent.includes("Offer: AT-test"));
+  await wait(()=>[...document.querySelectorAll('[role="dialog"]')].some(dialog=>dialog.textContent.includes("0.00010000 ARRR")));
+  expect(signingRequests).toBe(0);
+  const feeDialog=[...document.querySelectorAll('[role="dialog"]')].find(dialog=>dialog.textContent.includes("Fee announcements"));
+  const closeReview=[...feeDialog.querySelectorAll("button")].find(button=>button.textContent === "Close");
+  closeReview.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  const sellTab=[...document.querySelectorAll("div")].find(element=>element.textContent === "Sell QORT");
+  expect(sellTab).toBeTruthy();sellTab.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  const newSell=[...document.querySelectorAll("button")].find(button=>button.textContent === "New Sell Order");
+  expect(newSell).toBeTruthy();newSell.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  await wait(()=>[...document.querySelectorAll('[role="dialog"]')].some(dialog=>dialog.textContent.includes("New Sell Order - QORT for ARRR")));
+  const sellDialog=[...document.querySelectorAll('[role="dialog"]')].find(dialog=>dialog.textContent.includes("New Sell Order - QORT for ARRR"));
+  expect(sellDialog.textContent).toContain("0.01 QORT for AT execution");
+  expect(sellDialog.textContent).toContain("Estimated buyer fees per offer: 0.00020000 ARRR");
+  const closeSell=[...sellDialog.querySelectorAll("button")].find(button=>button.textContent === "Close");
+  closeSell.dispatchEvent(new MouseEvent("click",{bubbles:true}));
   // A failed/malformed refresh must preserve a real zero, not invent a balance.
   const previousRequests=completedBalanceRequests;
   qortResponse={error:500,value:"999",message:"Unavailable"};

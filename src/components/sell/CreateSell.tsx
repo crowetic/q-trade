@@ -1,5 +1,7 @@
 import { errorMessage } from "../../utils/tradeState";
 import { sellTotal } from "../../utils/amounts";
+import { formatTradeFee } from "../../utils/tradeFees";
+import { ArrrFeeSummary } from "./ArrrFeeSummary";
 import {
   Alert,
   Box,
@@ -102,7 +104,7 @@ export const CustomInput = styled(TextField)({
   },
 });
 
-export const CreateSell = ({ qortAddress, show }) => {
+export const CreateSell = ({ qortAddress, show, arrrTradeFee, foreignUnlockingFee }) => {
   const submitting = React.useRef(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [open, setOpen] = React.useState(false);
@@ -281,6 +283,13 @@ export const CreateSell = ({ qortAddress, show }) => {
               {`${Number(+qortAmount * +foreignAmount)?.toFixed(8)} ${getCoinLabel()}`} for{" "}
               {qortAmount || 0} QORT
             </Typography>
+            <Typography variant="body2" sx={{ mt: 1 }}>
+              Selling locks your offered QORT plus 0.01 QORT for AT execution.
+              Your wallet confirms the QORT cost, including the network fee, before approval.
+              Foreign-chain fees are covered by the buyer's funding.
+            </Typography>
+            {selectedCoin === "PIRATECHAIN" ? <ArrrFeeSummary quote={arrrTradeFee} /> :
+              <Typography variant="body2">Unlocking fee announced to buyers: {formatTradeFee(foreignUnlockingFee, getCoinLabel() || undefined)}</Typography>}
             <Typography
               sx={{
                 fontSize: "14px",

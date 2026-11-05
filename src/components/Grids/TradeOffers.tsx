@@ -1,7 +1,7 @@
 import { submissionOutcome, errorMessage, nodeIdentity } from "../../utils/tradeState";
 import { newAttemptId } from "../../utils/indexedDB";
 import { toAtomic, totalWithFees } from "../../utils/amounts";
-import { useArrrTradeFee } from "../../hooks/useArrrTradeFee";
+import { formatTradeFee, parseAtomicFee } from "../../utils/tradeFees";
 import React, {
   useCallback,
   useContext,
@@ -100,6 +100,7 @@ export const autoSizeStrategy: SizeColumnsToContentStrategy = {
 
 export const TradeOffers: React.FC<any> = ({
   foreignCoinBalance,
+  arrrTradeFee,
   fee,
   setFee
 }: any) => {
@@ -118,7 +119,6 @@ export const TradeOffers: React.FC<any> = ({
     userInfo,
     tradeBotStates,
   } = useContext(gameContext);
-  const arrrTradeFee = useArrrTradeFee(selectedCoin);
   const buyInFlight = useRef(false);
   const submissionScope = useRef({ key: "" });
   const scopeKey = `${userInfo?.address}:${selectedCoin}`;
@@ -289,10 +289,9 @@ const columnDefs: ColDef[] = useMemo(() => {
     },
   ];
 
-  // Conditionally insert the "Unlocking fee" column
-  if (selectedCoinRef.current !== 'PIRATECHAIN') {
-    baseColumns.push({
-      headerName: `Unlocking fee`,
+  // Show the seller's published requirement, including ARRR announcements.
+  baseColumns.push({
+      headerName: `Published unlocking fee (${getCoinLabel()})`,
       flex: 1,
       minWidth: 150,
       resizable: true,
@@ -302,12 +301,11 @@ const columnDefs: ColDef[] = useMemo(() => {
           const hasSignedFee = signedUnlockingFees?.find(
             (item) => item?.atAddress === params.data.qortalAtAddress
           );
-          if (!hasSignedFee) return "Unknown";
-          return hasSignedFee.fee;
+          if (!hasSignedFee) return signedUnlockingFees === null ? "Unavailable" : "Not announced";
+          return formatTradeFee(hasSignedFee.fee, getCoinLabel() || undefined);
         } else return "Unknown";
       },
     });
-  }
 
   // Final column (Seller)
   baseColumns.push({
@@ -576,7 +574,7 @@ const columnDefs: ColDef[] = useMemo(() => {
   const selectedTotalText = useMemo(() => {
     try {
       if (selectedCoin === "PIRATECHAIN" && arrrTradeFee === null) return null;
-      return totalWithFees(selectedOffers.map(offer => offer.foreignAmount), selectedCoin === "PIRATECHAIN" ? arrrTradeFee : Math.round(fee || 0));
+      return totalWithFees(selectedOffers.map(offer => offer.foreignAmount), selectedCoin === "PIRATECHAIN" ? arrrTradeFee.totalFee : Math.round(fee || 0));
     } catch { return null; }
   }, [selectedOffers, selectedCoin, arrrTradeFee, fee]);
   const selectedTotalLTC = selectedTotalText === null ? 0 : Number(selectedTotalText);
@@ -878,13 +876,13 @@ const columnDefs: ColDef[] = useMemo(() => {
                 color: "white",
               }}
             >
-              <span>{selectedTotalLTC?.toFixed(8)}</span>{" "}
+              <span>{selectedTotalText ?? "Unavailable"}</span>{" "}
               <span
                 style={{
                   marginLeft: "auto",
                 }}
               >{`${getCoinLabel()} ${
-                selectedCoin !== "PIRATECHAIN" ? "with unlocking fees" : ""
+                selectedCoin === "PIRATECHAIN" ? "including estimated fees" : "including unlocking reserve; funding fee extra"
               }`}</span>
             </Typography>
           </Box>
@@ -1322,10 +1320,10 @@ const columnDefs: ColDef[] = useMemo(() => {
               +openShowOfferDetails?.qortAmount
             } ${getCoinLabel()}/QORT`}
           />
-          {openShowOfferDetails?.fee && (
+          {parseAtomicFee(openShowOfferDetails?.fee) !== null && (
             <TradeRow
-              label="Unlocking fee"
-              value={`${openShowOfferDetails?.fee} sats`}
+              label="Published unlocking fee"
+              value={formatTradeFee(openShowOfferDetails?.fee, getCoinLabel() || undefined)}
             />
           )}
 

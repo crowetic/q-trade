@@ -74,6 +74,7 @@ import { ReusableModal } from "../common/reusable-modal/ReusableModal";
 import { NotificationContext } from "../../contexts/notificationContext";
 import UnsignedFees from "../sell/UnsignedFees";
 import { FeeManager } from "../sell/FeeManager";
+import { ArrrFeeSummary } from "../sell/ArrrFeeSummary";
 import { Info } from "../sell/Info";
 import { Settings } from "../sell/Settings";
 import { useSetAtom } from "jotai/react";
@@ -165,7 +166,8 @@ export const Header = ({
   foreignCoinBalance,
   qortAddress,
   fee,
-        setFee
+  setFee,
+  arrrTradeFee,
 }: any) => {
   const [openDropdown, setOpenDropdown] = useState<boolean>(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -555,16 +557,14 @@ export const Header = ({
             </MenuItem>
           </Select>
           {/* <Info /> */}
-          {!isUsingGateway && selectedCoin !== 'PIRATECHAIN' && (
-            <>
-              <FeeManager selectedCoin={selectedCoin} fee={fee}
-        setFee={setFee} />
-              <UnsignedFees
-                qortAddress={qortAddress}
-              />
-            </>
+          {selectedCoin !== 'PIRATECHAIN' && (
+            <FeeManager selectedCoin={selectedCoin} fee={fee} setFee={setFee} />
+          )}
+          {!isUsingGateway && (
+            <UnsignedFees qortAddress={qortAddress} />
           )}
         </CoinSelectRow>
+        {selectedCoin === "PIRATECHAIN" && <ArrrFeeSummary quote={arrrTradeFee} />}
         <Snackbar
           anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
           open={open}

@@ -1,8 +1,8 @@
 import React, {
-  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import gameContext from "../../contexts/gameContext";
@@ -35,6 +35,7 @@ import {
   selectedFeePublisherAtom,
 } from "../../global/state";
 import { useRecommendedFees } from "../../hooks/useRecommendedFees";
+import { formatTradeFee, parseAtomicFee } from "../../utils/tradeFees";
 
 type FeeEstimate = {
   height: number;
@@ -90,7 +91,19 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
 
   const [openAlert, setOpenAlert] = useState(false);
   const [info, setInfo] = useState<any>(null);
-  const { getCoinLabel } = useContext(gameContext);
+  const { getCoinLabel, isUsingGateway } = useContext(gameContext);
+  const [feeRate, setFeeRate] = useState<number | null>(null);
+  const [loadedCoin, setLoadedCoin] = useState<string | null>(null);
+  const [loadingFee, setLoadingFee] = useState(true);
+  const [feeError, setFeeError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [updating, setUpdating] = useState(false);
+  const updateInFlight = useRef(false);
+  const selectedScope = useMemo(() => ({ coin: selectedCoin }), [selectedCoin]);
+  const currentCoin = useRef(selectedScope);
+  currentCoin.current = selectedScope;
+  useEffect(() => { currentCoin.current = selectedScope; return () => { currentCoin.current = null; }; }, [selectedScope]);
+  const ticker = getCoinLabel(selectedCoin) || "coin";
   const handleCloseAlert = (
     event?: React.SyntheticEvent | Event,
     reason?: SnackbarCloseReason
@@ -115,36 +128,20 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
       return;
     return resource?.data?.time || null;
   }, [resource, coin]);
-  const establishUpdateFeeForm = useCallback(async (coin) => {
-    setFee("");
-    // if the coin or type is not set, then abort
-    if (!coin) {
-      return;
-    }
-    // const coinRequest = coin.current.toLowerCase();
-    const typeRequest = "feerequired";
-
-    try {
-      const response = await qortalRequestWithTimeout(
-        {
-          action: "GET_FOREIGN_FEE",
-          coin: coin,
-          type: typeRequest,
-        },
-        1800000
-      );
-      if (response !== null && response !== undefined && !isNaN(+response)) {
-        setFee(response);
-      }
-    } catch (error) {
-      setFee("");
-      console.error(error);
-    }
-  }, []);
-
   useEffect(() => {
-    establishUpdateFeeForm(coin);
-  }, [coin, establishUpdateFeeForm]);
+    let stopped = false;
+    setFee(null); setLoadedCoin(null); setFeeRate(null); setLoadingFee(true); setFeeError(""); setOpenModal(false);
+    if (!coin) { setLoadingFee(false); setFeeError("Unsupported coin"); return; }
+    const read = async (type: string) => parseAtomicFee(await qortalRequestWithTimeout({ action: "GET_FOREIGN_FEE", coin, type }, 20000));
+    void Promise.allSettled([read("feerequired"), read("feekb")]).then(([unlocking, funding]) => {
+      if (stopped) return;
+      const amount = unlocking.status === "fulfilled" ? unlocking.value : null;
+      setFee(amount); setLoadedCoin(coin); setLoadingFee(false);
+      setFeeRate(funding.status === "fulfilled" ? funding.value : null);
+      if (amount === null) setFeeError("Unlocking fee unavailable. Retry when your node is reachable.");
+    });
+    return () => { stopped = true; };
+  }, [coin, setFee, refresh]);
 
   useEffect(() => {
     if (hideRecommendations) {
@@ -153,6 +150,9 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
   }, [hideRecommendations]);
 
   const updateFee = async () => {
+    if (updateInFlight.current || isUsingGateway) return;
+    const requestCoin = selectedScope;
+    updateInFlight.current = true; setUpdating(true);
     const typeRequest = "feerequired";
     const typeRequestLocking = "feekb";
 
@@ -161,6 +161,8 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
       if (recommendedFee !== "custom") {
         feeToSave = calculateFeeFromRate(recommendedFeeDisplay, 300);
       }
+      const atomicFee = parseAtomicFee(feeToSave);
+      if (atomicFee === null) throw new Error("Enter a non-negative fee in atomic units");
       if (+fee === +feeToSave) {
         return;
       }
@@ -169,13 +171,17 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
           action: "UPDATE_FOREIGN_FEE",
           coin: coin,
           type: typeRequest,
-          value: feeToSave,
+          value: atomicFee,
         },
         1800000
       );
 
+      if (currentCoin.current !== requestCoin) return;
+      const updated = parseAtomicFee(response);
+      if (updated === null) throw new Error("Unable to update unlocking fee");
+      setFee(updated);
       if (!isEnabledCustomLockingFee) {
-        await qortalRequestWithTimeout(
+        const rate = await qortalRequestWithTimeout(
           {
             action: "UPDATE_FOREIGN_FEE",
             coin: coin,
@@ -184,10 +190,15 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
           },
           1800000
         );
+        if (currentCoin.current === requestCoin) {
+          const updatedRate = parseAtomicFee(rate);
+          if (updatedRate === null) throw new Error("Unlocking fee updated, but the funding fee rate could not be confirmed");
+          setFeeRate(updatedRate);
+        }
       }
 
-      if (response && !isNaN(+response)) {
-        setFee(response);
+      if (currentCoin.current !== requestCoin) return;
+      if (updated !== null) {
         setOpenAlert(true);
         setInfo({
           type: "success",
@@ -196,12 +207,13 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
         setOpenModal(false);
       } else throw new Error("Unable to update fee");
     } catch (error) {
+      if (currentCoin.current !== requestCoin) return;
       setOpenAlert(true);
       setInfo({
         type: "error",
         message: error?.message || "Unable to update fee",
       });
-    }
+    } finally { updateInFlight.current = false; setUpdating(false); }
   };
 
   const handleChange = (
@@ -213,9 +225,13 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
     }
   };
 
-  if (fee === null || fee === undefined) return;
+  const visibleFee = loadedCoin === coin ? parseAtomicFee(fee) : null;
   return (
     <>
+      {visibleFee === null ? <Box>
+        <Typography variant="body2">{ticker} unlocking fee: {loadingFee ? "Loading…" : "Unavailable"}</Typography>
+        {!loadingFee && <ButtonBase onClick={() => setRefresh(value => value + 1)}>Retry fee lookup</ButtonBase>}
+      </Box> : <>
       <ButtonBase
         onClick={() => {
           setOpenModal(true);
@@ -235,7 +251,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
           },
         }}
       >
-        <Typography>Fee: {fee} sats</Typography>
+        <Typography>Unlocking fee: {formatTradeFee(visibleFee, getCoinLabel() || undefined)}</Typography>
 
         <ChangeCircleIcon
           sx={{
@@ -243,6 +259,8 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
           }}
         />
       </ButtonBase>
+      <Typography variant="caption" sx={{ width: "100%" }}>Funding fee rate: {formatTradeFee(feeRate, ticker)}{feeRate !== null ? "/kB" : ""}. Actual funding fees depend on transaction size.</Typography>
+      </>}
       {openModal && (
         <ReusableModal
           onClickClose={() => {
@@ -279,7 +297,10 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
                   alignItems: "center",
                 }}
               >
-                <Typography>current fee: {fee}</Typography>
+                <Typography>Current unlocking fee: {formatTradeFee(visibleFee, getCoinLabel() || undefined)}</Typography>
+                <Typography variant="body2">This is the redeem/refund reserve per trade. Funding transaction fees are separate.</Typography>
+                {isUsingGateway && <Typography variant="body2">Connect to your own node to change fee settings.</Typography>}
+                {feeError && <Alert severity="error">{feeError}</Alert>}
               </Box>
             </CoinActionRow>
             <CoinActionRow>
@@ -303,7 +324,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
                       }}
                       htmlFor="standard-adornment-name"
                     >
-                      Recommended fee selection (in sats)
+                      Fee selection (atomic units of {ticker})
                     </CustomLabel>
 
                     <Spacer height="10px" />
@@ -359,7 +380,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
                             recommendedFeeDisplay,
                             300
                           )}{" "}
-                          sats
+                          atomic units ({ticker})
                         </Typography>
                       </Box>
                       <Spacer height="10px" />
@@ -382,7 +403,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
                           }}
                         >
                           This recommended fee is derived from{" "}
-                          {recommendedFeeDisplay} per kb, for a transaction that
+                          {recommendedFeeDisplay} atomic units per kB, for a transaction that
                           is approximately 300 bytes in size.
                         </Typography>
                       </Box>
@@ -397,7 +418,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
                 <HeaderRow>
                   <Box>
                     <CustomLabel htmlFor="standard-adornment-name">
-                      Custom fee
+                      Custom unlocking fee (atomic units)
                     </CustomLabel>
                     <Spacer height="5px" />
                     <CustomInput
@@ -414,7 +435,7 @@ export const FeeManager = ({ selectedCoin, setFee, fee }) => {
 
             <ButtonBase
               onClick={updateFee}
-              disabled={recommendedFee === "custom" && !editFee}
+              disabled={updating || !!isUsingGateway || (recommendedFee === "custom" && parseAtomicFee(editFee) === null)}
               sx={{
                 minHeight: "42px",
                 border: "1px solid gray",
