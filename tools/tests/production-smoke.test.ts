@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { expect, it, vi } from "vitest";
 
-it("renders wrapped/plain QORT balances and shows ARRR despite a failed signed-fees endpoint", async () => {
+it("shows coin icons on first open, renders QORT balances and tolerates unavailable signed fees", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   const version = JSON.parse(readFileSync(resolve("package.json"), "utf8")).version;
   vi.stubGlobal("indexedDB",new IDBFactory());vi.stubGlobal("IDBKeyRange",IDBKeyRange);
@@ -33,6 +33,19 @@ it("renders wrapped/plain QORT balances and shows ARRR despite a failed signed-f
   expect(document.body.textContent).not.toContain("NaN QORT");
   const select=document.querySelector('[role="combobox"]');
   expect(select).not.toBeNull();select.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0}));
+  await wait(()=>document.querySelectorAll('[role="option"]').length>0);
+  // These icons must be ready without a separate QDN asset request on first open.
+  for (const option of document.querySelectorAll('[role="option"]')) {
+    expect(option.querySelector("img")?.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+  }
+  const dgb=[...document.querySelectorAll('[role="option"]')].find(row=>row.textContent.includes("DGB"));
+  expect(dgb).toBeTruthy();
+  const dgbSource=dgb.querySelector("img").getAttribute("src");
+  expect(Buffer.from(dgbSource.split(",")[1],"base64")).toEqual(readFileSync(resolve("src/assets/img/dgb.png")));
+  dgb.dispatchEvent(new MouseEvent("click",{bubbles:true}));
+  await wait(()=>select.textContent.includes("DGB"));
+  expect(select.querySelector("img").getAttribute("src")).toBe(dgbSource);
+  select.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0}));
   await wait(()=>document.querySelectorAll('[role="option"]').length>0);
   const pirate=[...document.querySelectorAll('[role="option"]')].find(row=>row.textContent.includes("ARRR"));
   qortResponse=0;

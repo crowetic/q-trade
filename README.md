@@ -1,7 +1,11 @@
 # Q-Trade test build
 
-The `trade-refund-fixes` branch produces version `0.0.3-test.2` for use with the
+The `trade-refund-fixes` branch produces version `0.0.3-test.3` for use with the
 matching updated Core `pirate-changes` build. It does not publish or deploy itself.
+
+Test.3 embeds coin icons in the app bundle. DGB was the only coin icon above the
+default asset size threshold and needed a separate QDN request on first use.
+The dropdown can now display it immediately without waiting for that request.
 
 Test.2 fixes the QORT balance display when Core returns a JSON `value` wrapper.
 Both wrapped and plain numeric balances are supported, including zero. Invalid

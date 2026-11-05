@@ -9,6 +9,11 @@ export default defineConfig({
   
     base: "",
     build: {
+      assetsInlineLimit(file) {
+        // Keep coin icons in the app bundle, ready before the first dropdown open.
+        const normalized = file.replace(/\\/g, "/");
+        if (/\/src\/assets\/img\/(?:arrr|btc|dgb|doge|ltc|qort|rvn)\.png$/.test(normalized)) return true;
+      },
       rollupOptions: {
         output: {
           manualChunks(id) {
