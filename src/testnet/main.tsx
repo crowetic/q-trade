@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { readNode, readWallet } from "./bridge";
+import { Trade } from "./Trade";
 import "./testnet.css";
 
 export function Testnet() {
@@ -69,7 +70,7 @@ export function Testnet() {
       <small>QORT &nbsp; / &nbsp; XMR</small>
       <h1>Trading testnet</h1>
       <p>Check your node and Monero stagenet wallet. Use a separate test account.
-        Public swaps are disabled while refund recovery is under test.</p>
+        Arrange a trade with another tester. Both of you must stay online to settle or refund.</p>
     </section>
     <section>
       <div className="row"><h2>Qortal Core</h2>
@@ -116,7 +117,8 @@ export function Testnet() {
         {busy ? "Waiting for Hub…" : wallet ? "Refresh wallet" : "Check wallet in Hub"}</button>
       {wallet && <button className="secondary" onClick={() => setWallet(undefined)}>Hide wallet</button>}</div>
     </section>
-    <footer>Test funds only · No orders or transfers in this build</footer>
+    <Trade online={!!node && !node.syncing && node.peers > 0 && node.block > 1 && !busy} />
+    <footer>Trading testnet · Disposable funds only</footer>
   </main>;
 }
 

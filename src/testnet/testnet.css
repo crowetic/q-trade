@@ -31,3 +31,10 @@ button:disabled { opacity:.55; cursor:default }
 .secondary,input { background:#293950; color:#f3f7ff }
 input { width:11em }
 [role=alert] { color:#ffda87 }
+.trade fieldset { padding:0; margin:0; border:0; min-width:0 }
+.trade details { margin-top:14px }
+.trade label { display:block; margin:12px 0; flex:1 1 12rem }
+.trade input,.trade textarea { display:block; width:100%; margin-top:4px }
+.trade textarea { padding:12px; border:1px solid #455672; border-radius:8px; background:#111a29; color:inherit; resize:vertical; overflow-wrap:anywhere }
+.trade [role=status] { position:sticky; bottom:8px; margin-bottom:0; padding:12px; border:1px solid #7ce3d4; border-radius:8px; background:#111a29; color:#f3f7ff; overflow-wrap:anywhere; user-select:text }
+.trade dl div { min-width:0 }

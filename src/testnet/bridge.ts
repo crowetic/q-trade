@@ -55,3 +55,90 @@ export async function readWallet(restoreHeight?: number) {
         amount: xmr(tx.amountAtomic), confirmations: height(tx.confirmations) };
     }) };
 }
+
+type Command =
+  | { leg: "request", seller: string, qort: string, xmr: string }
+  | { leg: "lookup" | "deploy", ticket: string }
+  | { leg: "inspect" | "fund" | "claim" | "refund" | "sweep", signature: string }
+  | { leg: "authorize", signature: string, receipt: string };
+
+function checked(value: unknown, pattern: RegExp) {
+  if (typeof value !== "string" || !pattern.test(value)) throw Error("Invalid trade field");
+  return value;
+}
+
+const address = /^Q[1-9A-HJ-NP-Za-km-z]{33}$/;
+const ref = /^[1-9A-HJ-NP-Za-km-z]{86,88}$/;
+const hash = /^(?!0{64}$)[0-9a-f]{64}$/;
+const bid = /^qx1\|[0-9a-f.|]{550,696}$/;
+
+function amounts(qort: unknown, xmr: unknown) {
+  const q = checked(qort, /^(0|1)(\.\d{1,8})?$/);
+  const x = checked(xmr, /^(0|1)(\.\d{1,12})?$/);
+  if (+q <= 0 || +q > 1 || +x <= 0.01 || +x > 1) throw Error("Check amounts");
+  return { qort: q, xmr: x };
+}
+
+function parseState(data: Record<string, unknown>) {
+  const { phase, role, confirmed } = data;
+  if ((phase !== "Locked" && phase !== "Authorized" && phase !== "Paid" && phase !== "Refunded") ||
+      (role !== "buyer" && role !== "seller") || typeof confirmed !== "boolean") throw Error();
+  const digits = checked(data.paid, /^\d{1,16}$/).padStart(9, "0");
+  return {
+    phase, role, confirmed, at: checked(data.at, /^A[1-9A-HJ-NP-Za-km-z]{33}$/),
+    buyer: checked(data.buyer, address), seller: checked(data.seller, address),
+    height: height(data.height), deadline: height(data.deadline), ...amounts(data.amount, data.xmr),
+    paid: digits.slice(0, -8) + "." + digits.slice(-8),
+    message: data.lastMessage == null ? "" : checked(data.lastMessage, ref),
+    deposit: data.txId == null || data.txId === "0".repeat(64) ? "" : checked(data.txId, hash)
+  };
+}
+
+export type Contract = ReturnType<typeof parseState>;
+
+export async function myAddress() {
+  const build = await identity();
+  const account = await request({ action: "GET_USER_ACCOUNT" }, 120000);
+  if (await identity() !== build || account?.error) throw Error();
+  return checked(account?.address, address);
+}
+
+export async function trade(cmd: Command) {
+  if (cmd.leg === "request") {
+    checked(cmd.seller, address);
+    amounts(cmd.qort, cmd.xmr);
+  }
+  if ("ticket" in cmd) checked(cmd.ticket, bid);
+  if ("signature" in cmd) checked(cmd.signature, ref);
+  if (cmd.leg === "authorize") checked(cmd.receipt, hash);
+  const node = await readNode();
+  if (node.syncing || node.block <= 1 || !node.peers) throw Error("Wait for synchronization");
+  const options = { ...cmd, action: "TESTNET_XMR_TRADE" };
+  const response = await request(options, 600000);
+  if (await identity() !== node.build || !response || response.error) throw Error();
+  switch (cmd.leg) {
+    case "request": return { kind: "request" as const, ticket: checked(response.request, bid) };
+    case "inspect": return { kind: "inspect" as const, state: parseState(response) };
+    case "lookup": return { kind: "lookup" as const,
+      signature: response.signature == null ? "" : checked(response.signature, ref),
+      receipt: response.receipt == null ? "" : checked(response.receipt, hash) };
+    case "fund": return { kind: "fund" as const, receipt: checked(response.receipt, hash) };
+    case "sweep": return { kind: "sweep" as const, sweep: checked(response.sweep, hash),
+      confirmed: response.confirmed === true };
+    default: return { kind: cmd.leg, signature: checked(response.signature, ref) };
+  }
+}
+
+export function available(s: Contract) {
+  const left = s.deadline - s.height;
+  const buyer = s.role === "buyer";
+  const locked = s.phase === "Locked";
+  const ready = s.phase === "Authorized";
+  return {
+    fund: s.confirmed && buyer && locked && !s.deposit && left > 120,
+    authorize: s.confirmed && !buyer && locked && left > 60,
+    claim: s.confirmed && buyer && ready && left > 20,
+    refund: s.confirmed && !buyer && (locked || (ready && left <= 0)),
+    sweep: s.confirmed && (buyer ? s.phase === "Refunded" : s.phase === "Paid")
+  };
+}

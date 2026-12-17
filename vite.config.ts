@@ -5,8 +5,8 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
-    // Select a separate entry at build time. No order or signing code is
-    // imported into the read-only stagenet application.
+    // Select a separate entry at build time. No mainnet order or signing code is
+    // imported into the stagenet application.
     mode === 'trading-next' && {
       name: 'trading-testnet',
       transformIndexHtml: {
