@@ -38,3 +38,4 @@ input { width:11em }
 .trade textarea { padding:12px; border:1px solid #455672; border-radius:8px; background:#111a29; color:inherit; resize:vertical; overflow-wrap:anywhere }
 .trade [role=status] { position:sticky; bottom:8px; margin-bottom:0; padding:12px; border:1px solid #7ce3d4; border-radius:8px; background:#111a29; color:#f3f7ff; overflow-wrap:anywhere; user-select:text }
 .trade dl div { min-width:0 }
+.trade article { border-top:1px solid #37455a; padding:14px 0; overflow-wrap:anywhere }

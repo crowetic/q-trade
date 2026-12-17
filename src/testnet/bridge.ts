@@ -142,3 +142,56 @@ export function available(s: Contract) {
     sweep: s.confirmed && (buyer ? s.phase === "Refunded" : s.phase === "Paid")
   };
 }
+
+export type MarketCommand =
+  | { leg: "sell", qort: string, xmr: string }
+  | { leg: "buy" | "cancel", signature: string }
+  | { leg: "jobs" }
+  | { leg: "orders", offset: number };
+
+function orderFields(item: Record<string, unknown>) {
+  return {
+    ...amounts(item.qort, item.xmr),
+    at: checked(item.at, /^A[1-9A-HJ-NP-Za-km-z]{33}$/),
+    signature: checked(item.signature, ref),
+    seller: checked(item.seller, address),
+    deadline: height(item.deadline)
+  };
+}
+
+export type Order = ReturnType<typeof orderFields>;
+export type Job = Order & { stage: string, role: "seller" | "buyer" };
+
+export async function market(cmd: MarketCommand) {
+  if ("signature" in cmd) checked(cmd.signature, ref);
+  if (cmd.leg === "sell") amounts(cmd.qort, cmd.xmr);
+  if (cmd.leg === "orders" && height(cmd.offset) > 1000000) throw Error();
+  const node = await readNode();
+  if (node.syncing || node.block <= 1 || !node.peers) throw Error();
+  const args = { ...cmd, action: "TESTNET_XMR_TRADE" };
+  const data = await request(args, cmd.leg === "orders" ? 20000 : 600000);
+  if (!data || data.error || await identity() !== node.build) throw Error();
+  if (cmd.leg === "orders") {
+    if (!Array.isArray(data.orders) || data.orders.length > 25) throw Error();
+    const next = data.next == null ? null : height(data.next);
+    if (next !== null && next !== cmd.offset + 25) throw Error();
+    const orders: Order[] = data.orders.map(item => {
+      const row = orderFields(item);
+      if (item.market !== 2 || item.mode !== 4 || height(item.deployed) < 1 ||
+          height(item.height) - item.deployed < 2 || row.deadline - item.height <= 150) throw Error();
+      return row;
+    });
+    return { kind: "orders" as const, orders, next };
+  }
+  if (cmd.leg === "jobs") {
+    const account = checked(data.account, address);
+    if (!Array.isArray(data.jobs)) throw Error();
+    const jobs: Job[] = data.jobs.map(item => {
+      const row = orderFields(item);
+      if (item.role !== (row.seller === account ? "seller" : "buyer")) throw Error();
+      return { ...row, role: item.role, stage: checked(item.stage, /^[^\r\n]{1,110}$/) };
+    });
+    return { kind: "jobs" as const, jobs, account };
+  }
+  return { kind: cmd.leg, signature: checked(data.signature, ref) };
+}

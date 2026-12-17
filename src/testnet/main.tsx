@@ -1,3 +1,4 @@
+import { Market } from "./Market";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { readNode, readWallet } from "./bridge";
@@ -70,7 +71,7 @@ export function Testnet() {
       <small>QORT &nbsp; / &nbsp; XMR</small>
       <h1>Trading testnet</h1>
       <p>Check your node and Monero stagenet wallet. Use a separate test account.
-        Arrange a trade with another tester. Both of you must stay online to settle or refund.</p>
+        Funded testing is on hold pending recovery checks.</p>
     </section>
     <section>
       <div className="row"><h2>Qortal Core</h2>
@@ -117,7 +118,10 @@ export function Testnet() {
         {busy ? "Waiting for Hub…" : wallet ? "Refresh wallet" : "Check wallet in Hub"}</button>
       {wallet && <button className="secondary" onClick={() => setWallet(undefined)}>Hide wallet</button>}</div>
     </section>
-    <Trade online={!!node && !node.syncing && node.peers > 0 && node.block > 1 && !busy} />
+    <Market online={!!node && !node.syncing && node.peers > 0 && node.block > 1 && !busy} />
+    <details><summary>Recover an existing matched trade</summary>
+      <Trade recoveryOnly online={!!node && !node.syncing && node.peers > 0 && node.block > 1 && !busy} />
+    </details>
     <footer>Trading testnet · Disposable funds only</footer>
   </main>;
 }

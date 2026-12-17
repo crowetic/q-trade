@@ -3,7 +3,7 @@ import { available, Contract, myAddress, trade } from "./bridge";
 
 type Command = Parameters<typeof trade>[0];
 
-export function Trade({ online }: { online: boolean }) {
+export function Trade({ online, recoveryOnly = false }: { online: boolean, recoveryOnly?: boolean }) {
   const [seller, setSeller] = useState("");
   const [qort, setQort] = useState("0.1");
   const [xmr, setXmr] = useState("0.05");
@@ -77,11 +77,12 @@ export function Trade({ online }: { online: boolean }) {
 
   const actions = contract && available(contract);
   return <section className="trade">
-    <div className="row"><h2>Paired trade</h2><b>Qortal AT</b></div>
-    <p>Use local Core 6.1.9-fff9594 or later with the open AT chain file and a synced stagenet wallet. Connected only verifies the network. Keep the same account and Hub profile.
+    <div className="row"><h2>Existing trade</h2><b>Qortal AT</b></div>
+    <p>Use a compatible local trading Core with the open AT chain file and a synced stagenet wallet. Connected only verifies the network. Keep the same account and Hub profile.
       Save the request, deployment signature and deposit ID. A missing partner or a chain reversal can strand funds.</p>
     {!online && <p role="alert">Wait for an idle wallet and a connected, synced trading node.</p>}
     <fieldset disabled={!online || busy}>
+      {!recoveryOnly && <>
       <h3>1 · Agree on a trade</h3>
       <button className="secondary" onClick={() => run({ leg: "address" })}>Show my QORT seller address</button>
       <details>
@@ -98,14 +99,16 @@ export function Trade({ online }: { online: boolean }) {
           <button disabled={!!ticket || !!signature}>Sign request in Hub</button>
         </form>
       </details>
+      </>}
       <label>Signed buyer request<textarea rows={4} maxLength={700} placeholder="qx1|…" value={ticket}
         onChange={e => { setTicket(e.target.value.trim()); select(""); setNotice(""); }} /></label>
-      <p>Seller locks the agreed QORT plus 0.1 QORT for execution. Leave extra QORT on both sides for fees.</p>
+      {recoveryOnly ? <p>Use the original request to recover a saved reference, or enter the deployment signature directly.</p> :
+        <p>Seller locks the agreed QORT plus 0.1 QORT for execution. Leave extra QORT on both sides for fees.</p>}
       <div className="buttons">
-        <button disabled={!ticket || !!signature} onClick={() => run({ leg: "deploy", ticket })}>Seller · Deploy AT</button>
+        {!recoveryOnly && <button disabled={!ticket || !!signature} onClick={() => run({ leg: "deploy", ticket })}>Seller · Deploy AT</button>}
         <button className="secondary" disabled={!ticket} onClick={() => run({ leg: "lookup", ticket })}>Check saved references</button>
       </div>
-      <h3>2 · Check the contract</h3>
+      <h3>Check the contract</h3>
       <label>Deployment signature<textarea rows={2} maxLength={88} value={signature}
         onChange={e => { select(e.target.value.trim()); setNotice(""); }} /></label>
       <button disabled={!signature} onClick={() => run({ leg: "inspect", signature })}>Inspect AT in Hub</button>
@@ -122,14 +125,14 @@ export function Trade({ online }: { online: boolean }) {
         {contract.message && <p>Last local message · <code>{contract.message}</code><br/>Check inclusion before retrying. A saved signature alone does not prove delivery. Only retry the exact message you approved. Hub blocks conflicting early actions.</p>}
         {contract.deposit && <p>Deposit · <code>{contract.deposit}</code></p>}
       </>}
-      <h3>3 · Settle or recover</h3>
+      <h3>Settle or recover</h3>
       <p>Inspect again after each step. The buyer sends the deposit ID to the seller.
         Hub checks ten XMR confirmations before authorization and claim. Funding and sweep fees are capped at 0.01 XMR each.</p>
       {(receipt || actions?.authorize) && <label>Funding transaction ID
         <textarea rows={2} maxLength={64} value={receipt} readOnly={!actions?.authorize}
           onChange={e => setReceipt(e.target.value.trim())} /></label>}
       <div className="buttons">
-        {actions?.fund && <button onClick={() => run({ leg: "fund", signature })}>Buyer · Fund joint output</button>}
+        {!recoveryOnly && actions?.fund && <button onClick={() => run({ leg: "fund", signature })}>Buyer · Fund joint output</button>}
         {actions?.authorize && <button disabled={!receipt} onClick={() => run({ leg: "authorize", signature, receipt })}>
           {contract.message ? "Seller · Retry same authorization" : "Seller · Verify and authorize"}</button>}
         {actions?.claim && <button onClick={() => run({ leg: "claim", signature })}>{contract.message ? "Buyer · Retry same claim" : "Buyer · Claim QORT"}</button>}

@@ -10,7 +10,7 @@ const ticket = "qx1|" + "e".repeat(640);
 const at = { phase: "Locked", role: "buyer", confirmed: true, at: "A".repeat(34),
   deadline: 300, height: 100, paid: "0", buyer: "Q".repeat(34), seller, amount: "0.1", xmr: "0.05" };
 
-function setup(onTrade: (cmd: Record<string, string>) => unknown) {
+function setup(onTrade: (cmd: Record<string, string>) => unknown, recoveryOnly = false) {
   const calls = vi.fn(onTrade);
   vi.stubGlobal("qortalRequestWithTimeout", vi.fn(async cmd => {
     if (cmd.action === "GET_NODE_INFO") return { isTestNet: true, moneroNetwork: "stagenet",
@@ -19,7 +19,7 @@ function setup(onTrade: (cmd: Record<string, string>) => unknown) {
     if (cmd.action === "TESTNET_XMR_TRADE") return calls(cmd);
     throw Error();
   }));
-  const view = render(<Trade online />);
+  const view = render(<Trade online recoveryOnly={recoveryOnly} />);
   return { calls, view };
 }
 
@@ -75,4 +75,20 @@ it("recovers the seller reference and requires the deposit ID to retry authoriza
   fireEvent.click(button);
   await screen.findByText(/Message submitted/);
   expect(calls.mock.calls[2][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "authorize", receipt, signature });
+});
+
+it("keeps old references recoverable without offering a new deployment or payment", async () => {
+  setup(cmd => {
+    if (cmd.leg === "lookup") return { signature, receipt: null };
+    if (cmd.leg === "inspect") return at;
+    throw Error();
+  }, true);
+  expect(screen.queryByText(/Sign request/)).toBeNull();
+  expect(screen.queryByText(/Deploy AT/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(/Signed buyer/), { target: { value: ticket } });
+  fireEvent.click(screen.getByText("Check saved references"));
+  await screen.findByDisplayValue(signature);
+  fireEvent.click(screen.getByText("Inspect AT in Hub"));
+  await screen.findByText("Locked");
+  expect(screen.queryByText(/Fund joint output/)).toBeNull();
 });
