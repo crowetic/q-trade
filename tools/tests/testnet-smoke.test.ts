@@ -6,9 +6,10 @@ import { genesis } from "../../src/testnet/bridge";
 it("loads the compiled testnet entry with no trading or background wallet calls", async () => {
   const html = readFileSync("dist-testnet/index.html", "utf8");
   expect(html).toContain("Q-Trade · Testnet");
-  const entry = resolve("dist-testnet/assets", html.match(/src="\.\/assets\/([^"]+\.js)"/)[1]);
-  for (const file of readdirSync("dist-testnet/assets").filter(name => name.endsWith(".js")))
-    expect(readFileSync(resolve("dist-testnet/assets", file), "utf8")).not.toMatch(/SEND_COIN|CREATE_TRADE|TRADE_BOT|PIRATECHAIN|PRIVATE_KEY/);
+  expect(html).not.toContain("./assets/");
+  const entry = resolve("dist-testnet/tradefiles", html.match(/src="\.\/tradefiles\/([^"]+\.js)"/)[1]);
+  for (const file of readdirSync("dist-testnet/tradefiles").filter(name => name.endsWith(".js")))
+    expect(readFileSync(resolve("dist-testnet/tradefiles", file), "utf8")).not.toMatch(/SEND_COIN|CREATE_TRADE|TRADE_BOT|PIRATECHAIN|PRIVATE_KEY/);
   const request = vi.fn(async ({ action }) => {
     if (action === "GET_NODE_INFO") return { isTestNet: true, moneroNetwork: "stagenet",
       testnetGenesisSignature: genesis, buildVersion: "test-build" };

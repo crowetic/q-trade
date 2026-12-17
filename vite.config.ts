@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => ({
   
     base: "",
     build: {
+      // The Core developer proxy routes /assets to its asset API.
+      assetsDir: mode === "trading-next" ? "tradefiles" : "assets",
       assetsInlineLimit(file) {
         // Keep coin icons in the app bundle, ready before the first dropdown open.
         const normalized = file.replace(/\\/g, "/");
