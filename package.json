@@ -2,13 +2,16 @@
   "name": "client",
   "private": true,
   "version": "0.0.3-test.4",
+  "testnetVersion": "0.0.3-trading-next.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:testnet": "tsc && vite build --mode trading-next --outDir dist-testnet",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:testnet": "QTRADE_TESTNET=1 vitest run --config vitest.production.config.ts",
     "test:production": "vitest run --config vitest.production.config.ts"
   },
   "dependencies": {

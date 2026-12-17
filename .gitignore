@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 release-builds/
 *.zip
+
+codegraph-cache/
+dist-testnet/

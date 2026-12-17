@@ -2,9 +2,27 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
-    react()
+    react(),
+    // Select a separate entry at build time. No order or signing code is
+    // imported into the read-only stagenet application.
+    mode === 'trading-next' && {
+      name: 'trading-testnet',
+      transformIndexHtml: {
+        order: 'pre',
+        handler(html) {
+          const entry = '<script type="module" src="/src/main.tsx"></script>'
+          const title = '<title>Q-Trade</title>'
+          if (html.split(entry).length !== 2 || html.split(title).length !== 2 ||
+              html.match(/<script\b/gi)?.length !== 1)
+            throw new Error('Unexpected Q-Trade entry. Refusing testnet build.')
+          return html.replace(entry, '<script type="module" src="/src/testnet/main.tsx"></script>')
+            .replace(title, '<title>Q-Trade · Testnet</title>')
+            .replace('<link rel="manifest" href="/manifest.json" />', '')
+        }
+      }
+    }
   ],
   
     base: "",
@@ -24,4 +42,4 @@ export default defineConfig({
         },
       },
     },
-})
+}))
