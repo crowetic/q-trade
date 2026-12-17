@@ -168,16 +168,17 @@ export async function market(cmd: MarketCommand) {
   if (cmd.leg === "orders" && height(cmd.offset) > 1000000) throw Error();
   const node = await readNode();
   if (node.syncing || node.block <= 1 || !node.peers) throw Error();
-  const args = { ...cmd, action: "TESTNET_XMR_TRADE" };
+  const leg = cmd.leg === "sell" || cmd.leg === "buy" ? cmd.leg + "V3" : cmd.leg;
+  const args = { ...cmd, leg, action: "TESTNET_XMR_TRADE" };
   const data = await request(args, cmd.leg === "orders" ? 20000 : 600000);
   if (!data || data.error || await identity() !== node.build) throw Error();
   if (cmd.leg === "orders") {
-    if (!Array.isArray(data.orders) || data.orders.length > 25) throw Error();
+    if (data.market !== 3 || !Array.isArray(data.orders) || data.orders.length > 25) throw Error();
     const next = data.next == null ? null : height(data.next);
     if (next !== null && next !== cmd.offset + 25) throw Error();
     const orders: Order[] = data.orders.map(item => {
       const row = orderFields(item);
-      if (item.market !== 2 || item.mode !== 4 || height(item.deployed) < 1 ||
+      if (item.market !== 3 || item.mode !== 4 || height(item.deployed) < 1 ||
           height(item.height) - item.deployed < 2 || row.deadline - item.height <= 150) throw Error();
       return row;
     });

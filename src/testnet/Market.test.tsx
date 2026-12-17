@@ -4,7 +4,7 @@ import { genesis, market } from "./bridge";
 import { Market } from "./Market";
 
 const ref = "3".repeat(88);
-const order = { market: 2, mode: 4, seller: "Q".repeat(34), signature: ref, at: "A".repeat(34),
+const order = { market: 3, mode: 4, seller: "Q".repeat(34), signature: ref, at: "A".repeat(34),
   qort: "1", xmr: "0.05", deadline: 500, deployed: 21, height: 30 };
 
 function setup(response: (request: Record<string, string>) => unknown) {
@@ -23,7 +23,7 @@ afterEach(() => { sessionStorage.clear(); cleanup(); vi.unstubAllGlobals(); });
 
 it("follows a filtered empty page and sends only the selected deployment reference", async () => {
   const trade = setup(cmd => {
-    if (cmd.leg === "orders") return cmd.offset ? { orders: [order], next: null } : { orders: [], next: 25 };
+    if (cmd.leg === "orders") return cmd.offset ? { market: 3, orders: [order], next: null } : { market: 3, orders: [], next: 25 };
     return { signature: ref };
   });
   render(<Market online />);
@@ -32,7 +32,7 @@ it("follows a filtered empty page and sends only the selected deployment referen
   fireEvent.click(await screen.findByText("More orders"));
   fireEvent.click(await screen.findByText("Bid for QORT"));
   await screen.findByText(/Submitted to Core/);
-  expect(trade.mock.calls[2][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "buy", signature: ref });
+  expect(trade.mock.calls[2][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "buyV3", signature: ref });
 });
 
 it("requires an explicit request for bot jobs and clears them when disconnected", async () => {
@@ -53,11 +53,11 @@ it("normalizes decimal terms and waits for Hub without repeating a submission", 
   await screen.findByText(/No confirmed result/);
   expect(trade).toHaveBeenCalledTimes(1);
   expect((screen.getByText("Review listing in Hub") as HTMLButtonElement).disabled).toBe(true);
-  expect(trade.mock.calls[0][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "sell", qort: "0.1", xmr: "0.02" });
+  expect(trade.mock.calls[0][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "sellV3", qort: "0.1", xmr: "0.02" });
 });
 
-it.each([{ mode: 0 }, { deadline: 180 }, { deployed: 29 }, { xmr: "0.01" }])("rejects stale or invalid listings %o", async invalid => {
-  setup(() => ({ orders: [{ ...order, ...invalid }] }));
+it.each([{ market: 2 }, { market: 4 }, { mode: 0 }, { deadline: 180 }, { deployed: 29 }, { xmr: "0.01" }])("rejects stale or invalid listings %o", async invalid => {
+  setup(() => ({ market: 3, orders: [{ ...order, ...invalid }] }));
   await expect(market({ leg: "orders", offset: 0 })).rejects.toThrow();
 });
 
@@ -70,4 +70,9 @@ it("allows explicit retry of a pending cancellation only by deployment signature
   fireEvent.click(await screen.findByText("Retry same cancellation"));
   await screen.findByText(/Submitted to Core/);
   expect(trade.mock.calls[1][0]).toEqual({ action: "TESTNET_XMR_TRADE", leg: "cancel", signature: ref });
+});
+
+it("rejects even an empty book without reservation support", async () => {
+  setup(() => ({ orders: [], next: null }));
+  await expect(market({ leg: "orders", offset: 0 })).rejects.toThrow();
 });

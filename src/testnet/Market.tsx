@@ -100,8 +100,8 @@ export function Market({ online }: { online: boolean }) {
       {more !== null && <button className="secondary" onClick={() => run({ leg: "orders", offset: more })}>More orders</button>}
       <details>
         <summary>Sell test QORT</summary>
-        <p>Keep Hub unlocked so the tradebot can select a buyer and submit the refund at expiry.
-          An unmatched AT returns the remaining QORT automatically. Allow 0.1 extra QORT for execution and 0.06 for fees.</p>
+        <p>Keep Hub unlocked for buyer selection. Selection only reserves this order.
+          The AT returns the remaining test QORT at expiry even if Hub is offline, provided the seller has not activated settlement. Allow 0.1 extra QORT for execution and 0.06 for fees.</p>
         <form onSubmit={event => {
           event.preventDefault();
           void run({ leg: "sell", qort: canonical(qort), xmr: canonical(xmr) });
