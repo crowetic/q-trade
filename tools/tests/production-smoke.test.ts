@@ -17,13 +17,14 @@ it("shows coin icons, balances and fee details without signing or requiring ARRR
   vi.stubGlobal("ResizeObserver", class { observe(){} unobserve(){} disconnect(){} });
   window.matchMedia = () => ({matches:false,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){},dispatchEvent(){return true;},media:"",onchange:null});
   let signingRequests=0;
-  const request=async payload => payload.action === "SIGN_FOREIGN_FEES" ? (++signingRequests, true) : payload.action === "GET_USER_ACCOUNT" ? {address:"Q-test-account",publicKey:"public"}
+  let buyRequests=0;
+  const request=async payload => payload.action === "CREATE_TRADE_BUY_ORDER" ? (++buyRequests, false) : payload.action === "SIGN_FOREIGN_FEES" ? (++signingRequests, true) : payload.action === "GET_USER_ACCOUNT" ? {address:"Q-test-account",publicKey:"public"}
     : payload.action === "GET_ACCOUNT_NAMES" ? [] : payload.action === "IS_USING_PUBLIC_NODE" ? false
     : payload.action === "GET_WALLET_BALANCE" ? "5.00000000" : 10000;
   vi.stubGlobal("qortalRequest",request); vi.stubGlobal("qortalRequestWithTimeout",request);
-  const offer=coin=>({qortalAtAddress:"AT-test",qortalCreator:"Q-test-seller",qortalCreatorTradeAddress:"trade-address",qortAmount:10,expectedForeignAmount:1,foreignAmount:1,foreignBlockchain:coin,mode:"OFFERING",timestamp:Date.now()});
+  const offer=coin=>({qortalAtAddress:"AT-test",qortalCreator:"Q-test-seller",qortalCreatorTradeAddress:"trade-address",qortAmount:10,tradeTimeout:120,qortBalance:"11",expectedForeignAmount:1,foreignAmount:1,foreignBlockchain:coin,mode:"OFFERING",timestamp:Date.now()});
   vi.stubGlobal("WebSocket",class {static OPEN=1;readyState=1;onopen;onmessage;onclose;constructor(url){setTimeout(()=>{this.onopen?.({});this.onmessage?.({data:JSON.stringify(url.includes("tradepresence")?[{tradeAddress:"trade-address",timestamp:Date.now()+600000}]:url.includes("tradeoffers")?[offer(new URL(url).searchParams.get("foreignBlockchain"))]:[])});},1);}send(){}close(){this.onclose?.({reason:"forced"});}});
-  vi.stubGlobal("fetch",async (url)=>({ok:!String(url).includes("/signedfees"),status:String(url).includes("/signedfees")?503:200,json:async()=>String(url).includes("/unsignedfees/")?[{atAddress:"AT-test",fee:10000,timestamp:1}]:String(url).includes("/crosschain/trade/")?{foreignBlockchain:"PIRATECHAIN"}:String(url).includes("tradefees")?{fundingFee:10000,refundFee:10000}:String(url).includes("tradeoffers")?[offer("LITECOIN")]:String(url).includes("/addresses/balance")?100:String(url).includes("/names/primary")?{}:[]}));
+  vi.stubGlobal("fetch",async (url)=>({ok:!String(url).includes("/signedfees"),status:String(url).includes("/signedfees")?503:200,json:async()=>String(url).includes("/unsignedfees/")?[{atAddress:"AT-test",fee:10000,timestamp:1}]:String(url).includes("/crosschain/trade/")?{foreignBlockchain:"PIRATECHAIN"}:String(url).includes("tradefees")?{fundingFee:10000,refundFee:10000}:String(url).includes("tradeoffers")?[offer(new URL(String(url),"http://localhost").searchParams.get("foreignBlockchain"))]:String(url).includes("/addresses/balance")?100:String(url).includes("/names/primary")?{}:[]}));
   document.body.innerHTML='<div id="root"></div>';
   const html=readFileSync(resolve("dist/index.html"),"utf8");
   const entry=html.match(/src="\.\/assets\/([^"]+\.js)"/)[1];
@@ -58,6 +59,17 @@ it("shows coin icons, balances and fee details without signing or requiring ARRR
   expect(document.body.textContent).toContain("Open Market Sell Orders");
   await wait(()=>document.body.textContent.includes("Estimated buyer fees per offer: 0.00020000 ARRR"));
   expect(document.body.textContent).toContain("Redeem/refund reserve: 0.00010000 ARRR");
+  // A listed ARRR order that fails the fresh AT check must never reach the bridge.
+  const row = () => document.querySelector('.ag-center-cols-container [row-id="AT-test"]');
+  await wait(row);
+  document.querySelector('[row-id="AT-test"] input[type="checkbox"]').click();
+  const buy = [...document.querySelectorAll("button")].find(button => button.textContent === "BUY");
+  await wait(() => !buy.disabled);
+  buy.click();
+  await wait(() => document.body.textContent.includes("Nothing was bought."));
+  expect(buyRequests).toBe(0);
+  const refusal = [...document.querySelectorAll('[role="dialog"]')].find(dialog => dialog.textContent.includes("Nothing was bought."));
+  [...refusal.querySelectorAll("button")].find(button => button.textContent === "Close").click();
   const review=[...document.querySelectorAll("button")].find(button=>button.textContent.includes("Review fee announcements"));
   expect(review).toBeTruthy();review.dispatchEvent(new MouseEvent("click",{bubbles:true}));
   await wait(()=>document.body.textContent.includes("Offer: AT-test"));

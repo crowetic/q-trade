@@ -10,7 +10,7 @@
     "build:testnet": "tsc && vite build --mode trading-next --outDir dist-testnet",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run && node --test tests/*.test.ts",
     "test:testnet": "QTRADE_TESTNET=1 vitest run --config vitest.production.config.ts",
     "test:production": "vitest run --config vitest.production.config.ts"
   },

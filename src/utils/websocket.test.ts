@@ -47,3 +47,13 @@ it("removes a sold/cancelled offer instead of retaining its previous offering ro
   expect(mergeOffers([offer],[{...offer,mode:"TRADING"}],"PIRATECHAIN")).toEqual([]);
   expect(mergeOffers([offer],[],"PIRATECHAIN",true)).toEqual([]);
 });
+
+it("keeps REST presence across socket updates and reconnects until replaced", () => {
+  const offer = { qortalAtAddress: "AT", foreignBlockchain: "PIRATECHAIN", mode: "OFFERING" };
+  const snapshot = { ...offer, tradePresenceExpiry: 123 };
+  for (const initial of [false, true]) {
+    expect(mergeOffers([snapshot], [offer], "PIRATECHAIN", initial)).toEqual([snapshot]);
+    const expired = { ...offer, tradePresenceExpiry: 0 };
+    expect(mergeOffers([snapshot], [expired], "PIRATECHAIN", initial)).toEqual([expired]);
+  }
+});
