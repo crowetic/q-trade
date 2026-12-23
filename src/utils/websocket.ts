@@ -56,12 +56,23 @@ export function subscribeJsonSocket<T>(url: string, receive: (data: T, initial: 
   return () => { stopped = true; clearTimeout(reconnect); clearInterval(ping); socket?.close(1000, "forced"); };
 }
 
-export function mergeOffers<T extends { qortalAtAddress: string; foreignBlockchain: string; mode: string }>(previous: T[], updates: T[], coin: string, initial = false): T[] {
-  const rows = new Map((initial ? [] : previous).map(row => [row.qortalAtAddress, row]));
+export function mergeOffers<T extends { qortalAtAddress: string; foreignBlockchain: string; mode: string; tradePresenceExpiry?: number }>(previous: T[], updates: T[], coin: string, initial = false): T[] {
+  const prior = new Map(previous.map(row => [row.qortalAtAddress, row]));
+  const rows = initial ? new Map<string, T>() : new Map(prior);
   for (const row of updates) {
     if (row.foreignBlockchain !== coin) continue;
-    if (row.mode === "OFFERING") rows.set(row.qortalAtAddress, row);
-    else rows.delete(row.qortalAtAddress);
+    const address = row.qortalAtAddress;
+    if (row.mode !== "OFFERING") {
+      rows.delete(address);
+      prior.delete(address);
+      continue;
+    }
+    // Socket summaries can omit the REST presence expiry, even on reconnect.
+    const existing = rows.get(address) ?? prior.get(address);
+    const expiry = existing?.foreignBlockchain === coin ? existing.tradePresenceExpiry : undefined;
+    rows.set(address, row.tradePresenceExpiry == null && expiry != null
+      ? { ...row, tradePresenceExpiry: expiry }
+      : row);
   }
   return [...rows.values()];
 }
